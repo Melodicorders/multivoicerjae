@@ -12,21 +12,23 @@ The author suffers from excessive academic writing syndrome, where everything is
 
 ## changelog
 
-* \[0.0.1 - 261227\] implemented pitch correction, the actual multivoicer, follow amount, dynamic panning, variable note slide speed, tone control, pad w/ minimum feature panel. due to state-saving, pads are recorded on a separate MIDI track
+* \[0.0.1 - 261227\] implemented pitch correction, the actual multivoicer, follow amount, dynamic panning, variable note slide speed, tone control, pad w/ minimum feature panel. due to state-saving, pads are recorded on a separate MIDI track. 
 
 ## to-do / ideas / suggestions
 the following classifications are really stupid and arbitrary but it makes sense to me
 ### musical
 * \[WIP\] full feature pad panel, a la Collier
 * multiple modes for pitch correction
-* dynamic harmonization (e.g., add a third/sixth to my voice in addition to the MIDI notes I play). 
+* dynamic harmonization (e.g., add a third/sixth to my voice in addition to the MIDI notes I play) with savable presets
 * alt modes: beatbox mode - automatic sidechaining, stable volume for humming, automatic arpeggiation, chord tone-specific effects
 * detune button to offset all notes
 * alternate tuning
 * various forms of procedural accompaniment
 ### technical
+* bug tracker
 * Mac / Linux support
 * support for diverse MIDI controller features
+* user-defined and packaged presets
 
 below is boilerplate so read at your own peril. tl;dr don't profit off of this!
 
