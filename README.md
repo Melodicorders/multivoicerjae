@@ -1,12 +1,20 @@
 # multivoicerjae
-
-attempting to create the best multivoicer on the internet
 by Minjae Lee and Ivan Tang
 
-[The multivoicer feature on Tim Henson's signature plug-in](https://www.youtube.com/watch?v=XdOYL8ClK7I) is pretty cool. There's no shortage of online attempts to replicate this from amateur hobbyists to other companies releasing plug-ins with comparable features. [Jacob Collier's harmonizer](https://www.youtube.com/shorts/tQd7N55E5nE) is an electric part of his [live performances](https://www.youtube.com/watch?v=yxsfV3vGweQ) and does something comparable for the human voice. To our knowledge, there isn't an open-source equivalent that replicates some of the dandiest features of these diverse plugins. 
+attempting to create the best multivoicer on the internet
 
 
-below is boilerplate so read at your own peril. basically, don't profit off of this!
+[The multivoicer feature on Tim Henson's signature plug-in](https://www.youtube.com/watch?v=XdOYL8ClK7I) is pretty cool. 
+There's no shortage of online attempts to replicate this from amateur hobbyists to other companies releasing plug-ins with comparable features. 
+[Jacob Collier's harmonizer](https://www.youtube.com/shorts/tQd7N55E5nE) is an electric part of his [live performances](https://www.youtube.com/watch?v=yxsfV3vGweQ) and does something comparable for the human voice. 
+To our knowledge, there isn't an open-source equivalent that replicates some of the dandiest features of these diverse plugins. 
+
+## changelog
+
+* \[261227\] project started; implemented pitch correction, the actual multivoicer, dynamic panning, variable note slide speed, tone control
+
+
+below is boilerplate so read at your own peril. tl;dr don't profit off of this!
 
 ## Permission
 
@@ -38,3 +46,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 SPDX-License-Identifier: GPL-3.0-or-later
 
 The full text is in [LICENSE](LICENSE).
+
+## AI Assistance
+
+Portions of this code were written with Claude (Anthropic) and reviewed by
+the maintainers, who take responsibility for it.
