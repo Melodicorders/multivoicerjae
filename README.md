@@ -17,7 +17,7 @@ The author suffers from excessive academic writing syndrome, where everything is
 ## to-do / ideas / suggestions
 the following classifications are really stupid and arbitrary but it makes sense to me
 ### musical
-*\[WIP\] full feature pad panel, a la Collier
+* \[WIP\] full feature pad panel, a la Collier
 * multiple modes for pitch correction
 * dynamic harmonization (e.g., add a third/sixth to my voice in addition to the MIDI notes I play). 
 * alt modes: beatbox mode - automatic sidechaining, stable volume for humming, automatic arpeggiation, chord tone-specific effects
