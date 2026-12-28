@@ -23,8 +23,8 @@ the following classifications are really stupid and arbitrary but it makes sense
 * dynamic harmonization (e.g., add a third/sixth to my voice in addition to the MIDI notes I play) with savable presets
 * alt modes: beatbox mode - automatic sidechaining, stable volume for humming, automatic arpeggiation, chord tone-specific effects
 * detune button to offset all notes
-* alternate tuning
-* various forms of procedural accompaniment
+* alternate tunings, with potentially selective pitch correction (e.g., Raag Shuddha Kalyan)
+* various forms of procedural accompaniment (e.g., octave runs up for the highest note of a big chord that follows a prolonged dominant)
 ### technical
 * bug tracker
 * ensuring all DAWs are supported
