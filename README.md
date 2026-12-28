@@ -1,13 +1,14 @@
 # multivoicerjae
 by Minjae Lee and Ivan Tang
 
-attempting to create the best multivoicer on the internet
+attempting to create the best open-source multivoicer on the internet
 
 
 [The multivoicer feature on Tim Henson's signature plug-in](https://www.youtube.com/watch?v=XdOYL8ClK7I) is pretty cool. 
 There's no shortage of online attempts to replicate this from amateur hobbyists to other companies releasing plug-ins with comparable features. 
 [Jacob Collier's harmonizer](https://www.youtube.com/shorts/tQd7N55E5nE) is an electric part of his [live performances](https://www.youtube.com/watch?v=yxsfV3vGweQ) and does something comparable for the human voice. 
-To our knowledge, there isn't an open-source equivalent that replicates some of the dandiest features of these diverse plugins. 
+There exist [plugins which focus on the multi-voicer functionality](https://www.waves.com/plugins/waves-harmony#tab-tech-specs|tab-sys-req), while [others have it as part of a diverse suite of vocal tools](https://izotope.com/products/vocalsynth?srsltid=AY6E963egL6ksnCQPsZAKajr-YcQt2g-gnycdCqeLtQwVXnK8Z7D_PZ4&tab=features).
+To our knowledge, there isn't an open-source equivalent that replicates some of the dandiest features of these diverse plugins. We hope to fill this gap. 
 The author suffers from excessive academic writing syndrome, where everything is a nail for the ``background-lit gap-contribution framework" hammer, but cannot think of a more concise way to frame the justification of this project. 
 
 ## changelog
@@ -26,6 +27,7 @@ the following classifications are really stupid and arbitrary but it makes sense
 * various forms of procedural accompaniment
 ### technical
 * bug tracker
+* ensuring all DAWs are supported
 * Mac / Linux support
 * support for diverse MIDI controller features
 * user-defined and packaged presets
