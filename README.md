@@ -8,17 +8,25 @@ attempting to create the best multivoicer on the internet
 There's no shortage of online attempts to replicate this from amateur hobbyists to other companies releasing plug-ins with comparable features. 
 [Jacob Collier's harmonizer](https://www.youtube.com/shorts/tQd7N55E5nE) is an electric part of his [live performances](https://www.youtube.com/watch?v=yxsfV3vGweQ) and does something comparable for the human voice. 
 To our knowledge, there isn't an open-source equivalent that replicates some of the dandiest features of these diverse plugins. 
+The author suffers from excessive academic writing syndrome, where everything is a nail for the ``background-lit gap-contribution framework" hammer, but cannot think of a more concise way to frame the justification of this project. 
 
 ## changelog
 
-* \[261227\] project started; implemented pitch correction, the actual multivoicer, follow amount, dynamic panning, variable note slide speed, tone control
+* \[0.0.1 - 261227\] implemented pitch correction, the actual multivoicer, follow amount, dynamic panning, variable note slide speed, tone control, pad w/ minimum feature panel. due to state-saving, pads are recorded on a separate MIDI track
 
-## ideas 
+## to-do / ideas / suggestions
+the following classifications are really stupid and arbitrary but it makes sense to me
+### musical
+*\[WIP\] full feature pad panel, a la Collier
+* multiple modes for pitch correction
 * dynamic harmonization (e.g., add a third/sixth to my voice in addition to the MIDI notes I play). 
-* modes: just intonation, beatbox mode - automatic sidechaining, stable volume for humming
+* alt modes: beatbox mode - automatic sidechaining, stable volume for humming, automatic arpeggiation, chord tone-specific effects
 * detune button to offset all notes
-* chord tone-specific effects
-* non-12-TET
+* alternate tuning
+* various forms of procedural accompaniment
+### technical
+* Mac / Linux support
+* support for diverse MIDI controller features
 
 below is boilerplate so read at your own peril. tl;dr don't profit off of this!
 
