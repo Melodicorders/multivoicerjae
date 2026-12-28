@@ -11,8 +11,14 @@ To our knowledge, there isn't an open-source equivalent that replicates some of 
 
 ## changelog
 
-* \[261227\] project started; implemented pitch correction, the actual multivoicer, dynamic panning, variable note slide speed, tone control
+* \[261227\] project started; implemented pitch correction, the actual multivoicer, follow amount, dynamic panning, variable note slide speed, tone control
 
+## ideas 
+* dynamic harmonization (e.g., add a third/sixth to my voice in addition to the MIDI notes I play). 
+* modes: just intonation, beatbox mode - automatic sidechaining, stable volume for humming
+* detune button to offset all notes
+* chord tone-specific effects
+* non-12-TET
 
 below is boilerplate so read at your own peril. tl;dr don't profit off of this!
 
