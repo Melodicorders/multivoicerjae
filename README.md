@@ -8,15 +8,13 @@ who are attempting to create the best open-source multivoicer on the internet
 There's no shortage of online attempts to replicate this from amateur hobbyists to other companies releasing plug-ins with comparable features. 
 [Jacob Collier's harmonizer](https://www.youtube.com/shorts/tQd7N55E5nE) is an electric part of his [live performances](https://www.youtube.com/watch?v=yxsfV3vGweQ) and does something comparable for the human voice. 
 There exist [plugins which focus on the multi-voicer functionality](https://www.waves.com/plugins/waves-harmony#tab-tech-specs|tab-sys-req), while [others have it as part of a diverse suite of vocal tools](https://izotope.com/products/vocalsynth?srsltid=AY6E963egL6ksnCQPsZAKajr-YcQt2g-gnycdCqeLtQwVXnK8Z7D_PZ4&tab=features).
-To our knowledge, there isn't an open-source equivalent that replicates some of the dandiest features of these diverse plugins. We hope to fill this gap. 
+To our knowledge, there isn't an open-source equivalent that replicates some of the dandiest features of these diverse plugins with a high attention to musicianship. We hope to fill this gap. 
 The author suffers from excessive academic writing syndrome, where everything is a nail for the "background-lit gap-contribution framework" hammer, but cannot think of a more concise way to frame the justification of this project. 
 
 ### specs n stuff
 this was developed for [Waveform Free by Tracktion](https://www.tracktion.com/products/waveform-free), but should work for any Windows PC capable of running VST3. 
 
-rough tech specs: 
-
-System: 
+system: 
 
 | | Minimum | Recommended |
 |---|---|---|
@@ -30,16 +28,26 @@ System:
 | **Keyboard** | Any MIDI keyboard | 88 keys |
 | **Monitoring** | Closed headphones | - |
 
-on a keyboard with fewer than 88 keys, use Learn to set the command keys.
+on a keyboard with fewer than 88 keys, you can set different command keys
 
-Plugin:
+plugin performance stuff:
+
+Windows:
 
 - **Format:** VST3, 64-bit, about 2 MB on disk
 - **Memory:** about 26 MB per instance, plus the window
 - **Window:** 1320×800, shrinks to 60%
 - **Input:** one voice at a time, 75 to 900 Hz
 
-for reference, on one 2.1 GHz server core, in 64-sample blocks, we noted the following performance:
+Mac: 
+
+WIP
+
+Linux: 
+
+WIP
+
+for reference, on the Windows version of this plugin running on one 2.1 GHz server core, in 64-sample blocks, we noted the following performance:
 
 | Use | 44.1 kHz | 96 kHz |
 |---|---|---|
@@ -49,17 +57,16 @@ for reference, on one 2.1 GHz server core, in 64-sample blocks, we noted the fol
 | 12 notes in Choir, pad, 6 Auto voices, all effects | 19% | 42% |
 
 ## features
-we hope to make an awesome plug-in that WE would want to use (and transparently, we have been). 
+we hope to make an awesome plug-in that WE as musicians would want to use (and transparently, we have been using it already). 
 the main secondary focus of this software is live performance though: we want curious and confident musicians to be able to use this without needing crazy amounts of tech setup. we thus prioritized intuitiveness and seamlessness for the UI/UX.
 
 * MIDI harmony: your voice sings every key you hold, with 1 to 3 voices per key. Chord changes re-attack or slide with variable timing, and you can limit how far a slide goes
 * Auto harmony: up to six voices at an interval from you, in the scale (which you can set!) or in semitones. Each has its own pan, level, copies and delay. speaking of which:
 * Voicings: 16 are built in, and you can save your own for every project
 * Vowel pad: one press catches the vowel and chord you're singing and holds them while you play over it. 
-* Pitch correction: speed, amount, vibrato and stickiness, tuned to one of 14 scales or to the keys you hold.
-Just triads: triads in root position lock to pure thirds and fifths above a fixed root, and correction follows them.
+* Pitch correction: speed, amount, vibrato and stickiness, tuned to one of 14 scales or to the keys you hold. Pitch correction currently supports justly tuned thirds in triads in root position lock to pure thirds and fifths above a fixed root, and correction follows them.
 * Effects: a full strip on the microphone and one each for MIDI, Auto and Pad, plus one shared room.
-* Stereo space: voices spread wider as they rise, in three shapes, one of them a balanced choir.
+* Dynamic panning in stereo space: voices spread wider as they rise, in three shapes, one of them a balanced choir.
 * Song memory: knobs turned and pads caught while recording play back and export as you performed them.
 * Hands-on control: the three lowest piano keys (yes, the keys, even after transposition) catch, let go and transpose.
 
