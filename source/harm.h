@@ -13,7 +13,6 @@
 
 #include "dsp/delay.h"
 #include "dsp/effects_strip.h"
-#include "dsp/reverb.h"
 #include "engine/audio_history.h"
 #include "engine/auto_voices.h"
 #include "engine/copy_leveler.h"
@@ -23,6 +22,7 @@
 #include "engine/pitch_corrector.h"
 #include "engine/pitch_detector.h"
 #include "engine/random.h"
+#include "engine/room.h"
 #include "engine/voice.h"
 #include "engine/voice_group.h"
 #include "engine/vowel.h"
@@ -118,11 +118,8 @@ struct Harm {
   multivoicer::EffectsStrip inC, chordC, harmC, caughtC, caughtH, padC,
       padS; /* padS: the pad's strip once more, for what a caught pad brought
                into the room */
-  multivoicer::Reverb room_;
-  float sendG[4], wetG[2], inRoom[2], last[2], cut[2];
-  int cutN, tailN = -1;
-  float tailOf[2];
-  bool roomOn;
+  multivoicer::Room room_;
+  float sendG[4], wetG[2];
   float padG, peak[5]; /* loudest sample since the window last looked:
                           microphone, singer, chord, harmonizer, pad */
   multivoicer::PitchCorrector corrector;
@@ -150,7 +147,6 @@ struct Harm {
     r44 = 44100 / fs;
     autos.Prepare(fs);
     room_.Prepare(fs);
-    roomOn = false;
     reset();
   }
   void reset() {
@@ -165,9 +161,7 @@ struct Harm {
     for (multivoicer::EffectsStrip* c :
          {&chordC, &harmC, &caughtC, &caughtH, &padC, &padS})
       c->Prepare(fs);
-    cutN = 0;
-    empty();
-    cutN = 0;
+    room_.Reset();
     for (float& g : sendG) g = 0;
     wetG[0] = wetG[1] = 0;
     padG = 1;
@@ -211,22 +205,11 @@ struct Harm {
     ld.next_grain = 0;
   }
   void hush() { autos.ClearDelays(); }
-  // the room falls silent at once, but for 5 ms in which its last value fades,
-  // or it would tick
-  void empty() {
-    if (roomOn) {
-      cut[0] = last[0];
-      cut[1] = last[1];
-      cutN = (int)(0.005f * fs);
-    }
-    roomOn = false;
-    last[0] = last[1] = 0;
-  }
   // Forget the singer and the keys but keep a ringing pad, for when the host
   // merely stops and restarts the audio
   void restart() {
     hush();
-    empty();
+    room_.Cut();
     live_.group.tuner().ForgetTriad();
     live_.group.tuner().CancelJudgement();
     leadTriad.root = -1;
@@ -252,7 +235,7 @@ struct Harm {
     for (multivoicer::EffectsStrip* c :
          {&chordC, &harmC, &caughtC, &caughtH, &padC, &padS})
       c->Jump();
-    empty();
+    room_.Cut();
     jumped = true;
     for (auto& c : phys) c = std::min<uint8_t>(c, 1);
   }
@@ -914,7 +897,7 @@ struct Harm {
         padS.Process(wl, wr, 0);
       }
     } else if (sendG[1] > 0 || sendG[2] > 0)
-      into(sendG[1] * yl + sendG[2] * fl, sendG[1] * yr + sendG[2] * fr);
+      room_.Send(sendG[1] * yl + sendG[2] * fl, sendG[1] * yr + sendG[2] * fr);
     yl += fl;
     yr += fr;
     if (pad) {
@@ -924,27 +907,18 @@ struct Harm {
       yr *= padG;
       hear(4, yl, yr);
       if (sendG[3] > 0 || wetG[0] > 0 || wetG[1] > 0)
-        into(sendG[3] * yl + padG * wl, sendG[3] * yr + padG * wr);
+        room_.Send(sendG[3] * yl + padG * wl, sendG[3] * yr + padG * wr);
     }
     L += yl;
     R += yr;
   }
   int roomTail() {
-    if (!roomOn && p.send[0] <= 0 && p.send[1] <= 0 && p.send[2] <= 0 &&
-        p.send[3] <= 0 && caught.wet <= 0 && caught.hwet <= 0)
+    if (!room_.IsRunning() && p.send[0] <= 0 && p.send[1] <= 0 &&
+        p.send[2] <= 0 && p.send[3] <= 0 && caught.wet <= 0 && caught.hwet <= 0)
       return 0;
-    if (tailN < 0 || tailOf[0] != p.decay || tailOf[1] != p.roomTone) {
-      tailOf[0] = p.decay;
-      tailOf[1] = p.roomTone;
-      room_.SetShape(p.decay, p.roomTone);
-      tailN = room_.TailSamples();
-    }
-    return tailN;
+    room_.SetShape(p.decay, p.roomTone);
+    return room_.FindTailSamples();
   }  // samples, for the host
-  void into(float a, float b) {
-    inRoom[0] += a;
-    inRoom[1] += b;
-  }
   void glide(float& g, float to) {
     if (g != to) {
       g += 0.004f * r44 * (to - g);
@@ -995,7 +969,7 @@ struct Harm {
   float kj = 0;
   void process(const float* x, float* L, float* R, int N) {
     jumped = false;
-    if (roomOn) room_.SetShape(p.decay, p.roomTone);
+    room_.SetShape(p.decay, p.roomTone);
     live_.group.SetPan(p.pan, 1);
     revoice();
     padPan();
@@ -1065,7 +1039,6 @@ struct Harm {
         autos.Follow(corrector, pitch.voiced(), leadTriad, ref, n);
       }
       for (int k = 0; k < 4; k++) glide(sendG[k], p.send[k]);
-      inRoom[0] = inRoom[1] = 0;
       float yl = 0, yr = 0;
       mix(live_, fl, kl, false, yl, yr);
       mix(pad_, fp, kq, true, yl, yr);
@@ -1081,30 +1054,9 @@ struct Harm {
       }
       l *= gLead * 0.75f;
       hear(1, l, l);
-      if (sendG[0] > 0) into(sendG[0] * l, sendG[0] * l);
+      if (sendG[0] > 0) room_.Send(sendG[0] * l, sendG[0] * l);
       float a = yl + l, b = yr + l;
-      // the room, for as long as something goes in or still rings. Before it
-      // sounds again it is emptied, so that it starts as new
-      if (roomOn || inRoom[0] != 0 || inRoom[1] != 0) {
-        if (!roomOn) {
-          room_.Clear();
-          room_.SetShape(p.decay, p.roomTone);
-          roomOn = true;
-        }
-        room_.Process(inRoom[0], inRoom[1], last[0], last[1]);
-        a += last[0];
-        b += last[1];
-        if (!room_.IsRinging() && inRoom[0] == 0 && inRoom[1] == 0) {
-          roomOn = false;
-          last[0] = last[1] = 0;
-        }
-      }
-      if (cutN > 0) {
-        const float w = cutN / (0.005f * fs), g = w * w * (3 - 2 * w);
-        a += g * cut[0];
-        b += g * cut[1];
-        cutN--;
-      }
+      room_.Process(a, b);
       L[i] = safe(a);
       R[i] = safe(b);
     }

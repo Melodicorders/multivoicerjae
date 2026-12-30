@@ -61,6 +61,7 @@ dpf_add_plugin(Multivoicer
             source/engine/pitch_corrector.cc
             source/engine/pitch_detector.cc
             source/engine/pitch_line.cc
+            source/engine/room.cc
             source/engine/voice.cc
             source/engine/voice_group.cc
             source/engine/vowel_finder.cc

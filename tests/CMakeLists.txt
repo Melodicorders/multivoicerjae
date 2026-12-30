@@ -30,6 +30,7 @@ add_library(release_flags STATIC
   ${source}/engine/pitch_corrector.cc
   ${source}/engine/pitch_detector.cc
   ${source}/engine/pitch_line.cc
+  ${source}/engine/room.cc
   ${source}/engine/voice.cc
   ${source}/engine/voice_group.cc
   ${source}/engine/vowel_finder.cc
@@ -61,6 +62,7 @@ add_executable(unit_tests
   ${source}/engine/pitch_detector_test.cc
   ${source}/engine/pitch_line_test.cc
   ${source}/engine/random_test.cc
+  ${source}/engine/room_test.cc
   ${source}/engine/voice_group_test.cc
   ${source}/engine/voice_test.cc
   ${source}/engine/vowel_finder_test.cc
