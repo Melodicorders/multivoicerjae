@@ -6,6 +6,7 @@
 #include "extra/Base64.hpp"
 #include "extra/ScopedDenormalDisable.hpp"
 #include "plugin/knob_recorder.h"
+#include "plugin/midi_input.h"
 #include "plugin/pad_recorder.h"
 START_NAMESPACE_DISTRHO
 class Multivoicer : public MvPlugin {
@@ -14,13 +15,8 @@ class Multivoicer : public MvPlugin {
   std::atomic<float> v[kNumParameters];
   std::atomic<bool> dirty{true};
   bool fresh = false;
-  int64_t expect = -1, lastAt = -1;
-  int lastKey = -1, knob = 0;
-  bool choosing = false, learning = false;
-  int taught = -1, pressed = 0;
-  int8_t sounding[128]; /* raw key -> note it started, so a key always ends what
-                           it began */
-  float wheel = 0, eL = 0, eR = 0;
+  int64_t expect = -1;
+  float eL = 0, eR = 0;
   float mono[256];
   std::atomic<bool> loaded{false};
   bool rolling = false;
@@ -51,7 +47,7 @@ class Multivoicer : public MvPlugin {
     p.chord.attack_ms = g(kAttack);
     p.chord.release_ms = g(kRelease);
     p.chord.max_slide = (int)(g(kSlideLimit) + .5f);
-    p.chord.wheel = wheel;
+    p.chord.wheel = midis.wheel();
     p.chord.pan = {static_cast<multivoicer::PanMode>((int)(g(kPanMode) + .5f)),
                    g(kWidth) * .01f, g(kPanStart), g(kPanFloor) * .01f,
                    g(kPanSlope) * .01f / 12};
@@ -159,29 +155,15 @@ class Multivoicer : public MvPlugin {
                        h->sample_rate());
     if (!commands) return;
     pads.SetButtons(g(kSustain) > .5f, g(kCatchAgain) > .5f, h->now() < quiet);
-    const int t = (int)std::lround(g(kTranspose));
-    if (t != knob) {
-      knob = t;
-      pads.ForgetTranspose();
-    }
+    midis.SetTransposeKnob((int)std::lround(g(kTranspose)));
   }
   uint32_t fades =
       0;  // samples until every release and delay is over. The room comes on
           // top, and may begin or end without a setting being touched, so the
           // host is told at the end of each block
-  int base() const { return (int)(g(kCatchKey) + .5f); }
-  int offset() const { return pads.transpose().value_or(knob); }
-  void choose(int key) {
-    pads.PlayTranspose(std::clamp(key - base() - kMiddle, -24, 24));
-  }
-  void lift(int a) {
-    if (sounding[a] >= 0) {
-      h->NoteOff(sounding[a]);
-      sounding[a] = -1;
-    }
-  }
   multivoicer::KnobRecorder knobs{v, bridge};
   multivoicer::PadRecorder pads;
+  multivoicer::MidiInput midis{v, bridge, pads};
   bool fed = false;
   static std::vector<uint8_t> decode(const char* value) {
     if (!value || !value[0] || value[0] == '-') return {};
@@ -197,15 +179,11 @@ class Multivoicer : public MvPlugin {
   }
   void forget() {
     pads.Reset(*h, g(kSustain) > .5f);
+    midis.Reset(*h);
     rolling = false;
     quiet = 0;
     knobs.Reset(h->sample_rate());
-    wheel = 0;
     expect = -1;
-    choosing = learning = false;
-    taught = -1;
-    lastKey = -1;
-    std::memset(sounding, -1, sizeof sounding);
     dirty = true;
   }
 
@@ -323,72 +301,7 @@ class Multivoicer : public MvPlugin {
   // through it
   void midi(const MidiEvent& e) {
     if (e.size < 1 || e.size > 3) return;
-    const uint8_t s = e.data[0] & 0xF0, a = e.data[1] & 127,
-                  b = e.data[2] & 127;
-    const bool on = s == 0x90 && b > 0, off = s == 0x80 || (s == 0x90 && !b);
-    const int cmd = a - base();
-    if (on)
-      bridge.snapshot.last_key.store(
-          a + 128 * (++pressed & 255),
-          std::memory_order_relaxed);  // commands go by the key as it arrives,
-                                       // before any transpose of ours
-
-    if (on && learning) {
-      learning = false;
-      taught = a;
-      v[kCatchKey].store((float)std::min<int>(a, 125),
-                         std::memory_order_relaxed);
-      bridge.snapshot.learned_key.store(std::min<int>(a, 125),
-                                        std::memory_order_relaxed);
-      return;
-    }  // the window writes it into the parameter, so that the host hears of it
-    if (off && a == taught) {
-      taught = -1;
-      return;
-    }
-    if ((on || off) && cmd >= 0 && cmd <= 2 && g(kControlKeys) > .5f) {
-      if (cmd == 2) {
-        choosing = on;
-        if (on && lastKey >= 0 &&
-            h->now() - lastAt < (int64_t)(0.03f * h->sample_rate())) {
-          lift(lastKey);
-          choose(lastKey);
-        }
-      } else if (on) {
-        if (cmd == 0)
-          pads.CatchByKey();
-        else
-          pads.LetGoByKey();
-      }
-    }  // a quantised clip may put the key a hair before B0
-    else if (on) {
-      if (choosing) {
-        choose(a);
-        return;
-      }
-      const int t = a + offset();
-      if (t < 0 || t > 127) return;
-      if (sounding[a] >= 0 && sounding[a] != t) lift(a);
-      sounding[a] = (int8_t)t;
-      lastKey = a;
-      lastAt = h->now();
-      pads.NoteOn(t, b / 127.f);
-    } else if (off)
-      lift(a);
-    else if (s == 0xE0)
-      h->SetBend(((b << 7 | a) - 8192) / 8192.f * 2);
-    else if (s == 0xB0) {
-      if (a == 64 || a == 66) {
-        pads.SetPedal(b >= 64);
-      } else if (a == 1) {
-        wheel = b / 127.f;
-        apply();
-      } else if (a == 123 || a == 120) {
-        h->AllNotesOff();
-        std::memset(sounding, -1, sizeof sounding);
-        choosing = false;
-      }
-    }
+    if (midis.Receive(e.data[0], e.data[1], e.data[2])) apply();
   }
   void run(const float** in, float** out, uint32_t N, const MidiEvent* ev,
            uint32_t ne) override {
@@ -402,8 +315,7 @@ class Multivoicer : public MvPlugin {
         forget();
       } else {
         h->Restart();
-        std::memset(sounding, -1, sizeof sounding);
-        choosing = false;
+        midis.Restart();
         pads.Restart(g(kSustain) > .5f);
       }
     }
@@ -446,8 +358,8 @@ class Multivoicer : public MvPlugin {
                                                     std::memory_order_acquire);
         c != UiCommand::kNone) {
       pads.TakeCommand(c);
-      if (c == UiCommand::kLearnCatchKey) learning = true;
-      if (c == UiCommand::kStopLearning) learning = false;
+      if (c == UiCommand::kLearnCatchKey) midis.SetLearning(true);
+      if (c == UiCommand::kStopLearning) midis.SetLearning(false);
     }
     if (d || m)
       apply(); /* the click before the parameter it also moves, so that it is
@@ -579,7 +491,7 @@ class Multivoicer : public MvPlugin {
                                                            : kVoiceOff,
                     rx);
     }
-    bridge.snapshot.wheel.store(wheel, rx);
+    bridge.snapshot.wheel.store(midis.wheel(), rx);
     bridge.snapshot.correction_cents.store(
         h->pitch().voiced() && settings.singer.is_corrected
             ? 100 * h->corrector().correction()
@@ -599,12 +511,12 @@ class Multivoicer : public MvPlugin {
                        std::exp2(-(float)N / (0.12f * h->sample_rate()))),
           rx);
     }
-    bridge.snapshot.is_learning.store(learning, rx);
+    bridge.snapshot.is_learning.store(midis.is_learning(), rx);
     bridge.snapshot.num_pad_notes.store(c, rx);
     bridge.snapshot.is_pad_on.store(h->pad().is_on(), rx);
     bridge.snapshot.pad_state.store(static_cast<int>(h->pad().state()), rx);
-    bridge.snapshot.transpose.store(offset(), rx);
-    bridge.snapshot.is_choosing_transpose.store(choosing, rx);
+    bridge.snapshot.transpose.store(midis.transpose(), rx);
+    bridge.snapshot.is_choosing_transpose.store(midis.is_choosing_transpose(), rx);
     bridge.snapshot.triad_root.store(h->singer_triad().root, rx);
     bridge.snapshot.triad_third.store(static_cast<int>(h->singer_triad().third),
                                       rx);

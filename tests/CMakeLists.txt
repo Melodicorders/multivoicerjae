@@ -42,6 +42,7 @@ add_library(release_flags STATIC
   ${source}/music/interval.cc
   ${source}/music/nearest_note.cc
   ${source}/plugin/knob_recorder.cc
+  ${source}/plugin/midi_input.cc
   ${source}/plugin/pad_recorder.cc
   ${source}/plugin/parameters.cc
   ${source}/plugin/presets.cc
@@ -90,6 +91,7 @@ add_executable(unit_tests
   ${source}/music/pan_shape_test.cc
   ${source}/music/scale_test.cc
   ${source}/plugin/knob_recorder_test.cc
+  ${source}/plugin/midi_input_test.cc
   ${source}/plugin/pad_recorder_test.cc
   ${source}/plugin/parameters_test.cc
   ${source}/plugin/presets_test.cc
