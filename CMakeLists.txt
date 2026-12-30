@@ -7,6 +7,13 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# the unit tests come before the fast maths below, which would let GoogleTest accept NaN as correct
+option(MULTIVOICER_TESTS "Build the unit tests" OFF)
+if(MULTIVOICER_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
+
 # the flags the plugin was developed and tested with (DPF's Makefile sets them; its CMake module does not)
 if(MSVC)
   add_compile_options(/fp:fast)
