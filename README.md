@@ -11,6 +11,31 @@ There exist [plugins which focus on the multi-voicer functionality](https://www.
 To our knowledge, there isn't an open-source equivalent that replicates some of the dandiest features of these diverse plugins with a high attention to musicianship. We hope to fill this gap. 
 The author suffers from excessive academic writing syndrome, where everything is a nail for the "background-lit gap-contribution framework" hammer, but cannot think of a more concise way to frame the justification of this project. 
 
+## download
+
+grab the latest zip from [Releases](https://github.com/yainstain/multivoicerjae/releases) (no release published yet lol).
+
+## install
+
+copy the `Multivoicer.vst3` folder into `C:\Program Files\Common Files\VST3\`, then rescan plugins in your DAW.
+
+## build from source
+
+you need [Git](https://git-scm.com/), [CMake](https://cmake.org/) 3.15 or later, and a C++17 compiler (on Windows: Visual Studio with "Desktop development with C++"). the first configure downloads [DPF](https://github.com/DISTRHO/DPF), so you need to be online.
+
+```sh
+git clone https://github.com/yainstain/multivoicerjae.git
+cd multivoicerjae
+cmake -B build
+cmake --build build --config Release
+```
+
+the plugin lands in `build/bin/Multivoicer.vst3`.
+
+- **Windows:** the CMake build has not been tried on Windows yet, but the source has compiled and worked on Windows
+- **Mac:** compiles on Apple Silicon, not yet tested in a DAW. copy to `~/Library/Audio/Plug-Ins/VST3/`
+- **Linux:** _TODO: untested; needs OpenGL and X11 development packages_
+
 ### specs n stuff
 this was developed for [Waveform Free by Tracktion](https://www.tracktion.com/products/waveform-free), but should work for any Windows PC capable of running VST3. 
 
@@ -72,8 +97,7 @@ the main secondary focus of this software is live performance though: we want cu
 
 ## changelog
 
-* \[0.0.1 - 261227\] implemented pitch correction, the actual multivoicer, follow amount, dynamic panning, variable note slide speed, tone control, pad w/ minimum feature panel. due to state-saving, pads are recorded on a separate MIDI track.
-* \[0.0.2 - 261229\] implemented various new pitch correction settings including A4 != 440 and root position triad justly tuned thirds, automatic harmonizer to set intervals with presets, vocal chain effects (pre and post multivoicing, separate panels per mode) of \{drive, basic passes and boost, chorus\}, reverb. major UI changes, including scale visualization permitting circle-of-fifths or semitonal mode for viewing. massively overhauled dynamic panning system, internal retuning model, pad panel features, settings for sliding. more work on better models of state saving for replaying and exporting.
+see [CHANGELOG.md](CHANGELOG.md)
 
 ## to-do / ideas / suggestions
 the following classifications are really stupid and arbitrary but it makes sense to me
