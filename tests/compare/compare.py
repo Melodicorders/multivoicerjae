@@ -15,6 +15,7 @@ import array
 import concurrent.futures as futures
 import os
 import pathlib
+import resource
 import shlex
 import shutil
 import subprocess
@@ -154,13 +155,13 @@ def speed(args):
     best = {old: float("inf"), new: float("inf")}
     for _ in range(args.runs):
         for player in (old, new):
-            before = os.times()
+            before = resource.getrusage(resource.RUSAGE_CHILDREN)
             _, error = play(player, scene)
-            after = os.times()
+            after = resource.getrusage(resource.RUSAGE_CHILDREN)
             if error:
                 sys.exit(error)
-            used = (after.children_user - before.children_user
-                    + after.children_system - before.children_system)
+            used = (after.ru_utime - before.ru_utime
+                    + after.ru_stime - before.ru_stime)
             best[player] = min(best[player], used)
     ratio = best[new] / best[old]
     print(f"{scene}: reference {best[old]:.3f} s, current {best[new]:.3f} s, ratio {ratio:.3f}")
@@ -199,7 +200,7 @@ def main():
     parser.add_argument("--sanitize", action="store_true")
     parser.add_argument("--speed", action="store_true")
     parser.add_argument("--coverage", action="store_true")
-    parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--runs", type=int, default=15)
     args = parser.parse_args()
     if not DPF.exists():
         sys.exit('DPF sources are missing: run "cmake -B build" first')
