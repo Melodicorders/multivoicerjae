@@ -15,9 +15,9 @@
 #include "dsp/effects_strip.h"
 #include "engine/audio_history.h"
 #include "engine/auto_voices.h"
-#include "engine/copy_leveler.h"
 #include "engine/grain_player.h"
 #include "engine/just_tuner.h"
+#include "engine/layer.h"
 #include "engine/layer_sound.h"
 #include "engine/pad_snapshot.h"
 #include "engine/period_tracker.h"
@@ -88,10 +88,7 @@ struct Harm {
   using Voice = multivoicer::Voice;
   using PeriodTracker = multivoicer::PeriodTracker;
   static constexpr int MAXV = multivoicer::VoiceGroup::kMaxVoices, NSL = 8;
-  struct Layer {
-    multivoicer::VoiceGroup group;
-    float nSm = 1, gain = 0, hgain = 0;
-  };
+  using Layer = multivoicer::Layer;
   using Fx = multivoicer::LayerSound;
   enum { Off, Armed, Catching, Ringing };
   float fs;
@@ -101,14 +98,13 @@ struct Harm {
   multivoicer::PitchDetector pitch;
   multivoicer::PeriodTracker periods;
   multivoicer::VoiceGroupSource source;
-  Layer live_{{false, &source}}, pad_{{true, &source}};
   multivoicer::Vowel sl[NSL];
+  Layer live_{{&source, &periods, &pitch, &history, &window, nullptr}},
+      pad_{{&source, &periods, &pitch, &history, &window, sl}};
   Voice ld;
-  multivoicer::CopyLeveler padLevelers[6];  // for the copies of its automatic
-                                            // voices
   multivoicer::AutoVoices autos{
-      {&source.random, &periods, &history, &window, &live_.group}};
-  multivoicer::EffectsStrip inC, chordC, harmC, caughtC, caughtH, padC,
+      {&source.random, &periods, &history, &window, &live_.group()}};
+  multivoicer::EffectsStrip inC, padC,
       padS; /* padS: the pad's strip once more, for what a caught pad brought
                into the room */
   multivoicer::Room room_;
@@ -151,9 +147,7 @@ struct Harm {
     periods.Prepare(fs);
     source = multivoicer::VoiceGroupSource();
     inC.Prepare(fs, 1);
-    for (multivoicer::EffectsStrip* c :
-         {&chordC, &harmC, &caughtC, &caughtH, &padC, &padS})
-      c->Prepare(fs);
+    for (multivoicer::EffectsStrip* c : {&padC, &padS}) c->Prepare(fs);
     room_.Reset();
     for (float& g : sendG) g = 0;
     wetG[0] = wetG[1] = 0;
@@ -164,16 +158,11 @@ struct Harm {
     choir = p.pan.mode == multivoicer::PanMode::kChoir;
     tw = 0;
     autos.Reset();
-    for (auto& leveler : padLevelers) leveler.Prepare(fs);
     hush();
     std::memset(phys, 0, sizeof phys);
     bend = bendT = ref = 0;
     gLead = 0;
-    for (Layer* y : {&live_, &pad_}) {
-      y->group.Prepare(fs, p.pan);
-      y->nSm = 1;
-      y->gain = y->hgain = 0;
-    }
+    for (Layer* y : {&live_, &pad_}) y->Prepare(fs, p.pan);
     sustain = false;
     padOpen = false;
     pressedLive = false;
@@ -203,10 +192,10 @@ struct Harm {
   void restart() {
     hush();
     room_.Cut();
-    live_.group.tuner().ForgetTriad();
-    live_.group.tuner().CancelJudgement();
+    live_.group().tuner().ForgetTriad();
+    live_.group().tuner().CancelJudgement();
     leadTriad.root = -1;
-    for (auto& x : live_.group) x.is_on = false;
+    for (auto& x : live_.group()) x.is_on = false;
     std::memset(phys, 0, sizeof phys);
     history.Clear();
     pitch.Clear();
@@ -214,7 +203,7 @@ struct Harm {
     if (state == Catching) state = curSlot >= 0 && anyPad() ? Ringing : Armed;
   }
   bool anyPad() const {
-    for (auto& x : pad_.group)
+    for (auto& x : pad_.group())
       if (x.is_on && x.is_held && x.vowel >= 0) return true;
     return false;
   }
@@ -225,9 +214,8 @@ struct Harm {
   bool jumped = false;
   void jump() {
     autos.Jump();
-    for (multivoicer::EffectsStrip* c :
-         {&chordC, &harmC, &caughtC, &caughtH, &padC, &padS})
-      c->Jump();
+    for (multivoicer::EffectsStrip* c : {&padC, &padS}) c->Jump();
+    for (Layer* y : {&live_, &pad_}) y->Jump();
     room_.Cut();
     jumped = true;
     for (auto& c : phys) c = std::min<uint8_t>(c, 1);
@@ -286,7 +274,7 @@ struct Harm {
     if (!on) {
       state = Off;
       padOpen = false;
-      for (auto& x : pad_.group)
+      for (auto& x : pad_.group())
         if (x.is_on) {
           x.is_held = false;
           if (x.vowel < 0) x.is_on = false;
@@ -320,7 +308,7 @@ struct Harm {
   void takeChord(bool late = false) {
     if (late) {
       bool any = false;
-      for (auto& q : live_.group)
+      for (auto& q : live_.group())
         if (q.is_on && q.is_held && !q.release_in) any = true;
       if (!any) return;
     } else
@@ -328,19 +316,19 @@ struct Harm {
     padPan();
     catches++;
     int k = 0;
-    for (auto& x : pad_.group)
+    for (auto& x : pad_.group())
       if (x.is_on && x.is_held) {
         x.is_held = false;
         if (x.vowel < 0) x.is_on = false;
       }
     bool any = false;
-    for (const auto& q : live_.group)
+    for (const auto& q : live_.group())
       if (q.is_on && q.is_held && (!late || !q.release_in)) any = true;
-    for (const auto& q : live_.group)
+    for (const auto& q : live_.group())
       if (any ? (q.is_on && q.is_held && (!late || !q.release_in))
               : (!late && q.is_on && !q.is_held && q.released_at > 0 &&
                  n - q.released_at < (int64_t)(0.1f * fs))) {
-        Voice& x = pad_.group.FindFreeVoice();
+        Voice& x = pad_.group().FindFreeVoice();
         x = q;
         x.is_held = true;
         x.released_at = 0;
@@ -353,26 +341,23 @@ struct Harm {
         x.next_grain = (double)n;
         k++;
       }
-    pad_.group.tuner().Adopt(live_.group.tuner().triad(), n);
+    pad_.group().tuner().Adopt(live_.group().tuner().triad(), n);
     padOpen = !k;
     padOpenAt = -1;
-    pad_.nSm = std::max(k, 1);
-    if (k) {
-      pad_.gain = caught.gain;
-      pad_.hgain = caught.auto_gain;
-    }
+    pad_.SetNumSounding(k);
+    if (k) pad_.JumpToGains(caught);
   }
   void take(const Fx& f, bool kept = false) {
     if (!p.padFollow)
-      for (auto& x : pad_.group)
+      for (auto& x : pad_.group())
         if (x.is_on && !(kept && x.is_held))
           x.bend_offset += caught.bend - f.bend;
     caught = f;
   }
-  void padPan() { pad_.group.SetPan(caught.pan, p.padWidth); }
+  void padPan() { pad_.group().SetPan(caught.pan, p.padWidth); }
   void give(int s) {
     curSlot = s;
-    for (auto& x : pad_.group)
+    for (auto& x : pad_.group())
       if (x.is_on && x.is_held) {
         const bool first = x.vowel < 0;
         x.vowel = s;
@@ -399,9 +384,9 @@ struct Harm {
   void watch() {
     if (state == Armed && periods.is_held()) {
       bool keys = false, kept = false;
-      for (auto& x : live_.group)
+      for (auto& x : live_.group())
         if (x.is_on && x.is_held) keys = true;
-      for (auto& x : pad_.group)
+      for (auto& x : pad_.group())
         if (x.is_on && x.is_held) kept = true;
       if (keys || !kept)
         takeChord();
@@ -436,7 +421,7 @@ struct Harm {
   }
   int freeSlot() {
     float e[NSL] = {0};
-    for (auto& x : pad_.group)
+    for (auto& x : pad_.group())
       if (x.is_on) {
         if (x.vowel >= 0)
           e[x.vowel] =
@@ -450,7 +435,7 @@ struct Harm {
     for (int i = 1; i < NSL; i++)
       if (e[i] < e[b]) b = i;
     if (e[b] > 0)
-      for (auto& x : pad_.group)
+      for (auto& x : pad_.group())
         if (x.is_on && x.vowel == b) x.is_on = false;
     return b;
   }
@@ -460,14 +445,14 @@ struct Harm {
     if (f == p.padFollow) return;
     p.padFollow = f;
     if (!sustain || !f) return;
-    for (auto& x : pad_.group)
+    for (auto& x : pad_.group())
       if (x.is_on && x.is_held && !phys[x.key]) x.is_held = false;
     for (int k = 0; k < 128; k++)
       if (phys[k]) {
         bool has = false;
-        for (auto& x : pad_.group)
+        for (auto& x : pad_.group())
           if (x.is_on && x.is_held && x.key == k) has = true;
-        if (!has) pad_.group.Press(k, 1, padNote(), rules(), n);
+        if (!has) pad_.group().Press(k, 1, padNote(), rules(), n);
       }
   }
   using Shot = multivoicer::PadSnapshot;
@@ -478,9 +463,9 @@ struct Harm {
     if (S.num_periods < 4) return false;
     multivoicer::StoreVowel(S, fs, s);
     s.sound = caught;
-    s.triad = pad_.group.tuner().triad();
+    s.triad = pad_.group().tuner().triad();
     s.num_notes = 0;
-    if (!p.padFollow) multivoicer::StoreNotes(pad_.group, s);
+    if (!p.padFollow) multivoicer::StoreNotes(pad_.group(), s);
     s.is_used = true;
     s.is_version_3 = false;
     return true;
@@ -489,7 +474,7 @@ struct Harm {
   // too: a pad of nothing else still rings them open: the vowel alone, waiting
   // for its chord as it did
   void load(const Shot& s, bool open = false) {
-    for (auto& x : pad_.group)
+    for (auto& x : pad_.group())
       if (x.is_on && x.is_held) {
         x.is_held = false;
         if (x.vowel < 0) x.is_on = false;
@@ -506,7 +491,7 @@ struct Harm {
     take(s.sound);
     padPan();
     catches++;
-    pad_.group.tuner().Restore(s.triad);
+    pad_.group().tuner().Restore(s.triad);
     int k = 0, last = -1, autos = 0, ev = 0;
     int8_t of[MAXV] = {0};
     bool keys = false;
@@ -515,14 +500,14 @@ struct Harm {
     if (p.padFollow) {
       for (int q = 0; q < 128; q++)
         if (phys[q]) {
-          pad_.group.Place(q, 1, padNote(), rules(), n);
+          pad_.group().Place(q, 1, padNote(), rules(), n);
           k++;
         }
     } else
       for (int i = 0; i < (open ? 0 : s.num_notes); i++) {
         const Shot::Note& q = s.notes[i];
         if (q.is_auto && keys) continue;
-        Voice& x = pad_.group.FindFreeVoice();
+        Voice& x = pad_.group().FindFreeVoice();
         initVoice(x, q.key, q.copy, q.copies, q.target);
         if (q.group != last) {
           last = q.group;
@@ -558,11 +543,8 @@ struct Harm {
         }
         k++;
       }
-    pad_.nSm = std::max(s.is_version_3 ? k : k - autos, 1);
-    if (k) {
-      pad_.gain = caught.gain;
-      pad_.hgain = caught.auto_gain;
-    }
+    pad_.SetNumSounding(s.is_version_3 ? k : k - autos);
+    if (k) pad_.JumpToGains(caught);
   }
   // are exactly these keys down now?
   bool sameKeys(const Shot& s) const {
@@ -598,42 +580,42 @@ struct Harm {
     for (int k = 0; k < 128; k++)
       if (phys[k]) {
         float g = 0;
-        for (auto& x : live_.group)
+        for (auto& x : live_.group())
           if (x.is_on && x.is_held && x.key == k) {
             g = x.level;
             x.is_held = false;
             x.release_speed = 3;
           }
-        if (g > 0) live_.group.StartNote(k, k, g, {U}, n);
+        if (g > 0) live_.group().StartNote(k, k, g, {U}, n);
       }
-    live_.group.Balance(n);
-    live_.group.tuner().ExpectNewChord();
-    live_.group.Retune(rules(), n);
+    live_.group().Balance(n);
+    live_.group().tuner().ExpectNewChord();
+    live_.group().Retune(rules(), n);
   }
   int64_t gest() const { return (int64_t)(0.06f * fs); }
   void noteOn(int key, float vel) {
     if (key < 0 || key > 127) return;
     if (phys[key] < (jumped ? 1 : 250)) phys[key]++;
     const float g = 0.35f + 0.65f * vel;
-    live_.group.Press(key, g, liveNote(), rules(), n);
+    live_.group().Press(key, g, liveNote(), rules(), n);
     if (!sustain) return;
     if (!p.padFollow && !padOpen && pressAt >= 0 && n - pressAt < gest())
       chordAt = n + (int64_t)(0.03f * fs);
     if (p.padFollow)
-      pad_.group.Press(key, g, padNote(), rules(), n);
+      pad_.group().Press(key, g, padNote(), rules(), n);
     else if (padOpen) {
       if (padOpenAt < 0) padOpenAt = n;
-      pad_.group.StartNote(key, key, g, padNote(), n);
-      pad_.group.Balance(n);
-      pad_.group.TuneAfterKey(true, rules(), n);
+      pad_.group().StartNote(key, key, g, padNote(), n);
+      pad_.group().Balance(n);
+      pad_.group().TuneAfterKey(true, rules(), n);
     }
   }  // caught without a chord: the pad takes the next one played, all that
   // comes within 0.15 s of its first key. process() then closes it
   void noteOff(int key) {
     if (key < 0 || key > 127) return;
     if (phys[key] > 0 && --phys[key] > 0) return;
-    live_.group.Lift(key, rules(), n);
-    if (sustain && p.padFollow) pad_.group.Lift(key, rules(), n);
+    live_.group().Lift(key, rules(), n);
+    if (sustain && p.padFollow) pad_.group().Lift(key, rules(), n);
   }
   // the pitch class of a key above a root
   static int over(int key, int root) {
@@ -645,39 +627,30 @@ struct Harm {
     for (Layer* Y : {&live_, &pad_}) {
       if (Y == &pad_ && !p.padFollow) continue; /* a held pad stays as caught */
       if (on) {
-        Y->group.tuner().ExpectNewChord();
-        Y->group.Retune(rules(), n);
+        Y->group().tuner().ExpectNewChord();
+        Y->group().Retune(rules(), n);
       } else {
-        Y->group.ReleaseTuning(n);
+        Y->group().ReleaseTuning(n);
       }
     }
   }
   void allOff() {
     hush();
-    live_.group.tuner().ForgetTriad();
-    if (p.padFollow) pad_.group.tuner().ForgetTriad();
-    for (auto& x : live_.group) x.is_held = false;
+    live_.group().tuner().ForgetTriad();
+    if (p.padFollow) pad_.group().tuner().ForgetTriad();
+    for (auto& x : live_.group()) x.is_held = false;
     if (p.padFollow)
-      for (auto& x : pad_.group) x.is_held = false;
+      for (auto& x : pad_.group()) x.is_held = false;
     std::memset(phys, 0, sizeof phys);
   }  // hosts send this when the transport stops: a held pad survives it
   void silence() {
     hush();
-    for (auto& x : live_.group) x.is_on = false;
-    for (auto& x : pad_.group) x.is_on = false;
+    for (auto& x : live_.group()) x.is_on = false;
+    for (auto& x : pad_.group()) x.is_on = false;
     std::memset(phys, 0, sizeof phys);
   }
   void emitLive(Voice& x, float lt, float phi, bool lead) {
     multivoicer::AddSungGrain({lt, phi}, periods, lead, n, fs, x);
-  }
-  // Motion also sets how much of the vowel's own wobble survives
-  void emitPad(Voice& x, float lt, float phi, float follow) {
-    const multivoicer::Vowel& S = sl[x.vowel];
-    lt +=
-        follow * p.padMotion *
-        (S.pitch_offset[x.period] * (1 - x.just_share) + padWob * x.just_share);
-    multivoicer::AddCaughtGrain({lt, phi}, S, p.padMotion, n, fs, source.random,
-                                x);
   }
   // Unlocked pad voices each carry the wobble of the period they happen to be
   // on, like a choir. In a locked triad that would pull the ratios apart, so
@@ -712,103 +685,16 @@ struct Harm {
     const float y = 0.7f + 0.29f * std::tanh((a - 0.7f) / 0.29f);
     return x < 0 ? -y : y;
   }  // linear below -3 dBFS, never reaches 0
-  static float keep(float x) {
-    volatile float v = x;
-    return v;
-  }  // -ffast-math reorders a sum whenever the code around it changes, and with
-  // it the last bits of a pitch. This one stays in the order of the baseline
   static float coef(float ms, float fs) {
     return ms <= 0 ? 1 : 1 - std::exp(-1 / (ms * 0.001f * fs));
   }
-  struct K {
-    float a, r, s;
-  };
-  // one layer, one sample: voices, strip, fader, added to the output
-  void mix(Layer& Y, const Fx& f, const K& k, bool pad, float& L, float& R) {
-    float yl = 0, yr = 0, fl = 0, fr = 0, cp[6][4];
-    int act = 0, evs = 0;
-    bool ended = false;
-    for (auto& q : Y.group) {
-      if (!q.is_on) continue;
-      if (q.release_in > 0 && --q.release_in == 0) {
-        q.is_held = false;
-        ended = true;
-      }
-      if (!q.is_held && !q.released_at) q.released_at = n;
-      if (!q.is_auto && (q.is_held || q.envelope > 0.05f)) act++;
-      if (pad && q.vowel < 0) continue;
-      if ((n & 15) == 0 || q.pan == multivoicer::kNoPan)
-        Y.group.UpdateVoice(rules(), n, q);
-      q.half_way += q.glide_step * (q.target - q.half_way);
-      q.pitch += q.glide_step * (q.half_way - q.pitch);
-      if ((n & 63) == 0) multivoicer::UpdateDrift(fs, source.random, q);
-      if (n >= q.next_grain) {
-        const float cents =
-            f.drift_cents * q.drift * (1 - q.just_share) +
-            q.just_cents; /* independent drift is what makes voices
-                                     beat, so a locked triad has none */
-        const float bd = keep(f.bend + q.bend_offset),
-                    lt = std::log2(440.f) +
-                         (q.pitch + bd + cents * 0.01f - 69) / 12;
-        const float phi = std::exp2(
-            (q.pitch - 57) * p.formantTrack / 12 +
-            (q.is_auto ? f.auto_formant_semitones : f.formant_semitones) / 12 +
-            q.formant_offset);
-        if (pad)
-          emitPad(q, lt, phi, f.vibrato);
-        else
-          emitLive(q, lt + f.vibrato * pitch.vibrato_octaves(), phi, false);
-      }
-      multivoicer::UpdateEnvelope(k.a, k.r, q);
-      if (!q.is_on) {
-        ended = true;
-        continue;
-      }
-      const float s = sum(q) * q.envelope * q.level * 1.2f;
-      if (q.even_group) {
-        const int e = q.even_group - 1;
-        if (!(evs >> e & 1)) {
-          evs |= 1 << e;
-          std::memset(cp[e], 0, sizeof cp[e]);
-        }
-        const float a = s * q.pan_gains[0], b = s * q.pan_gains[1];
-        cp[e][0] += a;
-        cp[e][1] += b;
-        cp[e][2] += a * a;
-        cp[e][3] += b * b;
-      } else if (q.is_auto) {
-        fl += s * q.pan_gains[0];
-        fr += s * q.pan_gains[1];
-      } else {
-        yl += s * q.pan_gains[0];
-        yr += s * q.pan_gains[1];
-      }
-    }
-    if (evs)
-      for (int e = 0; e < 6; e++)
-        if (evs >> e & 1) {
-          padLevelers[e].Process(cp[e][2], cp[e][3], true, n, cp[e][0],
-                                 cp[e][1]);
-          fl += cp[e][0];
-          fr += cp[e][1];
-        }
-    if (!pad) autos.Process(n, fl, fr);
-    Y.group.Update(ended, rules(), n);
-    if (act) Y.nSm += 0.0003f * r44 * (act - Y.nSm);
-    Y.gain += 0.004f * r44 * (f.gain - Y.gain);
-    Y.hgain += 0.004f * r44 * (f.auto_gain - Y.hgain);
-    const float ng = 1 / std::sqrt(std::max(Y.nSm, 1.f));
-    yl *= ng;
-    yr *= ng;  // a chord of n is held at the loudness of one; an interval voice
-               // has its own fader and is left alone
-    multivoicer::EffectsStrip &c = pad ? caughtC : chordC,
-                              &h = pad ? caughtH : harmC;
-    c.Process(yl, yr, 0);
-    h.Process(fl, fr, 0);
-    yl *= Y.gain;
-    yr *= Y.gain;
-    fl *= Y.hgain;
-    fr *= Y.hgain;
+  // one layer, one sample, added to the output
+  void mix(Layer& Y, const Fx& f, bool pad, float& L, float& R) {
+    multivoicer::LayerFrame frame = Y.PlayVoices(f, padWob, n);
+    if (!pad) autos.Process(n, frame.auto_left, frame.auto_right);
+    Y.Finish(f, n, frame);
+    float yl = frame.left, yr = frame.right, fl = frame.auto_left,
+          fr = frame.auto_right;
     if (!pad) {
       hear(2, yl, yr);
       hear(3, fl, fr);
@@ -897,7 +783,7 @@ struct Harm {
   void process(const float* x, float* L, float* R, int N) {
     jumped = false;
     room_.SetShape(p.decay, p.roomTone);
-    live_.group.SetPan(p.pan, 1);
+    live_.group().SetPan(p.pan, 1);
     revoice();
     padPan();
     kj = 1 - std::exp(-16 / (0.02f * fs));
@@ -912,14 +798,15 @@ struct Harm {
       std::memcpy(sendG, p.send, sizeof sendG);
     }
     Fx fl = liveFx(), fp = padFx();
-    const K kl{coef(p.attackMs / 2.2f, fs), coef(p.releaseMs / 2.2f, fs), 0},
-        kq{coef(p.padInMs / 2.2f, fs), coef(p.padOutMs / 2.2f, fs), 0};
-    autos.Set(autoSettings(fl, kl.a, kl.r));
+    const float attack = coef(p.attackMs / 2.2f, fs),
+                release = coef(p.releaseMs / 2.2f, fs);
+    live_.Set({attack, release, p.formantTrack, 0, rules()});
+    pad_.Set({coef(p.padInMs / 2.2f, fs), coef(p.padOutMs / 2.2f, fs),
+              p.formantTrack, p.padMotion, rules()});
+    autos.Set(autoSettings(fl, attack, release));
     inC.SetTarget(p.fx);
-    chordC.SetTarget(fl.effects);
-    harmC.SetTarget(fl.auto_effects);
-    caughtC.SetTarget(caught.effects);
-    caughtH.SetTarget(caught.auto_effects);
+    live_.SetEffects(fl);
+    pad_.SetEffects(caught);
     padC.SetTarget(strip(p.padFx));
     padS.SetTarget(strip(p.padFx));
     for (int i = 0; i < N; i++) {
@@ -936,8 +823,7 @@ struct Harm {
         if (state != Ringing) watch();
         if (c != catches) {
           fp = padFx();
-          caughtC.SetTarget(caught.effects);
-          caughtH.SetTarget(caught.auto_effects);
+          pad_.SetEffects(caught);
         }
         if (padOpen && padOpenAt >= 0 && n - padOpenAt >= (int64_t)(0.15f * fs))
           padOpen = false;
@@ -949,16 +835,16 @@ struct Harm {
       if (p.padFollow) fp.bend = bend + ref;
       gLead += 0.004f * r44 * (p.lead - gLead);
       if ((n & 15) == 0) {
-        if (pad_.group.tuner().triad().root >= 0) sharedWobble();
+        if (pad_.group().tuner().triad().root >= 0) sharedWobble();
         if ((n & 63) == 0) {
           leadTriad.root = -1;
           if (p.just) {
             bool keys = false;
-            for (auto& q : live_.group)
+            for (auto& q : live_.group())
               if (q.is_on && q.is_held) keys = true;
             const Layer& Y = keys ? live_ : pad_;
-            if (Y.group.tuner().triad().root >= 0 && (keys || anyPad())) {
-              leadTriad = Y.group.tuner().triad();
+            if (Y.group().tuner().triad().root >= 0 && (keys || anyPad())) {
+              leadTriad = Y.group().tuner().triad();
             }
           }
         }
@@ -967,8 +853,8 @@ struct Harm {
       }
       for (int k = 0; k < 4; k++) glide(sendG[k], p.send[k]);
       float yl = 0, yr = 0;
-      mix(live_, fl, kl, false, yl, yr);
-      mix(pad_, fp, kq, true, yl, yr);
+      mix(live_, fl, false, yl, yr);
+      mix(pad_, fp, true, yl, yr);
       float l = m;
       tw += 0.002f * r44 * ((p.tuneLead ? 1.0f : 0.0f) - tw);
       if (!p.tuneLead && tw < 1e-3f) tw = 0;

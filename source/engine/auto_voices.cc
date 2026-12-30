@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "engine/copy_leveler.h"
+#include "engine/in_order.h"
 #include "engine/pitch_corrector.h"
 #include "engine/random.h"
 #include "engine/voice.h"
@@ -18,13 +19,6 @@ namespace multivoicer {
 namespace {
 
 constexpr int kUpdateInterval = PitchCorrector::kUpdateInterval;
-
-// -ffast-math reorders a sum whenever the code around it changes, and with it
-// the last bits of a pitch. A sum that passes through here stays in order.
-float InOrder(float sum) {
-  volatile float kept = sum;
-  return kept;
-}
 
 // Returns the gain of each of `copies` that makes them as loud as one.
 float GainForCopies(int copies) {
