@@ -45,9 +45,18 @@ For early testing, please report which OS and DAW you tested on and if there are
 
 The code follows the
 [Google C++ Style Guide](https://google.github.io/styleguide/cppguide.html).
-It is being moved there module by module for 0.0.2: `source/dsp/`,
-`source/music/`, `source/engine/` and `source/song/` are done, and the rest of
-`source/` is only formatted so far.
+Only the window does not yet: `source/UI.cpp`, `Shared.hpp`, `Voicings.hpp` and
+`Font.hpp`.
+
+Each folder of `source/` uses only those above it:
+
+| Folder | What it does |
+|---|---|
+| `dsp/` | effects and filters |
+| `music/` | scales, intervals and tuning |
+| `engine/` | makes the voices, the pad and the room of what is sung |
+| `song/` | stores what was turned and caught, by its time in the song |
+| `plugin/` | ties these to the host, the keyboard and the window |
 
 Exceptions to the guide:
 

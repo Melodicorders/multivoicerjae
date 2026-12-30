@@ -5,6 +5,7 @@
 #define MULTIVOICER_PLUGIN_PARAMETERS_H_
 
 #include <cstdint>
+#include <vector>
 
 namespace multivoicer {
 
@@ -160,6 +161,10 @@ struct ParameterInfo {
 };
 
 extern const ParameterInfo kParameters[kNumParameters];
+
+// Returns the names of the values of a parameter that is a choice, from the
+// lowest up. The others have none.
+std::vector<const char*> ParameterChoices(int parameter);
 
 // Returns whether the song remembers a parameter, see SongMemory. It does not
 // remember the commands, which the pad track has, the keyboard's own habits,

@@ -1,21 +1,23 @@
-#pragma once
-#include <algorithm>
-#include <atomic>
-#include <cmath>
+// Copyright 2026 Jae
+// SPDX-License-Identifier: GPL-3.0-or-later
 
-#include "DistrhoPlugin.hpp"
+// What the window uses of the plugin, by the names it knows until it is
+// refactored too.
+#ifndef MULTIVOICER_SHARED_HPP_
+#define MULTIVOICER_SHARED_HPP_
+
 #include "music/scale.h"
+#include "plugin/multivoicer_plugin.h"
 #include "plugin/parameters.h"
 #include "plugin/presets.h"
 #include "plugin/ui_bridge.h"
 #include "plugin/version.h"
+
 START_NAMESPACE_DISTRHO
-// Until the window is refactored too, its code and this file use these names
-// without their namespace.
+
 using namespace multivoicer;
-class MvPlugin : public Plugin {
- public:
-  UiBridge bridge;
-  MvPlugin() : Plugin(kNumParameters, kNumPresets, 2) {}
-};
+using MvPlugin = multivoicer::MultivoicerPlugin;
+
 END_NAMESPACE_DISTRHO
+
+#endif  // MULTIVOICER_SHARED_HPP_

@@ -41,17 +41,23 @@ add_library(release_flags STATIC
   ${source}/engine/vowel_finder.cc
   ${source}/music/interval.cc
   ${source}/music/nearest_note.cc
+  ${source}/plugin/engine_display.cc
   ${source}/plugin/knob_recorder.cc
   ${source}/plugin/midi_input.cc
+  ${source}/plugin/mono_input.cc
+  ${source}/plugin/multivoicer_plugin.cc
   ${source}/plugin/pad_recorder.cc
   ${source}/plugin/parameters.cc
+  ${source}/plugin/playhead.cc
   ${source}/plugin/presets.cc
+  ${source}/plugin/settings.cc
   ${source}/song/pad_track.cc
   ${source}/song/pad_track_file.cc
   ${source}/song/song_memory.cc
   ${source}/song/song_memory_file.cc)
 target_include_directories(release_flags PUBLIC ${source} ${CMAKE_SOURCE_DIR})
-target_compile_definitions(release_flags PUBLIC _USE_MATH_DEFINES)
+target_compile_definitions(release_flags PUBLIC
+  _USE_MATH_DEFINES DISTRHO_PLUGIN_TARGET_STATIC)
 target_compile_options(release_flags PRIVATE
   $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:fast,-ffast-math>)
 
@@ -90,11 +96,16 @@ add_executable(unit_tests
   ${source}/music/nearest_note_test.cc
   ${source}/music/pan_shape_test.cc
   ${source}/music/scale_test.cc
+  ${source}/plugin/engine_display_test.cc
   ${source}/plugin/knob_recorder_test.cc
   ${source}/plugin/midi_input_test.cc
+  ${source}/plugin/mono_input_test.cc
+  ${source}/plugin/multivoicer_plugin_test.cc
   ${source}/plugin/pad_recorder_test.cc
   ${source}/plugin/parameters_test.cc
+  ${source}/plugin/playhead_test.cc
   ${source}/plugin/presets_test.cc
+  ${source}/plugin/settings_test.cc
   ${source}/plugin/ui_bridge_test.cc
   ${source}/song/pad_track_file_test.cc
   ${source}/song/pad_track_test.cc

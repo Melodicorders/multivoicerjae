@@ -78,6 +78,21 @@ TEST(ParametersTest, HaveUsableRanges) {
   }
 }
 
+TEST(ParametersTest, EveryValueOfAChoiceHasAName) {
+  int num_choices = 0;
+  for (int i = 0; i < kNumParameters; i++) {
+    SCOPED_TRACE(kParameters[i].symbol);
+    const auto names = ParameterChoices(i);
+    if (names.empty()) continue;
+    num_choices++;
+    EXPECT_EQ(names.size(), kParameters[i].highest - kParameters[i].lowest + 1);
+  }
+  EXPECT_EQ(num_choices, 13);
+  EXPECT_STREQ(ParameterChoices(kKey)[9], "A");
+  EXPECT_STREQ(ParameterChoices(kScale)[1], "Major");
+  EXPECT_STREQ(ParameterChoices(kPadDriveModel)[1], "Tube");
+}
+
 TEST(ParametersTest, TheSongRemembersAllButCommandsAndHabits) {
   const std::set<int> forgotten = {
       kSustain,        kCatchAgain,       kTranspose,           kControlKeys,

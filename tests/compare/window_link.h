@@ -22,15 +22,16 @@ class WindowLink {
   // 1 catch, 2 let go, 3 transpose knob touched, 4 catch again, 5 empty the pad
   // track, 6 learn the catch key, 7 stop learning.
   void Click(int command) {
-    plugin_->bridge.command.store(static_cast<multivoicer::UiCommand>(command));
+    plugin_->bridge().command.store(
+        static_cast<multivoicer::UiCommand>(command));
   }
 
-  void ForgetSong() { plugin_->bridge.forget_song.store(true); }
+  void ForgetSong() { plugin_->bridge().forget_song.store(true); }
 
   // What the window does besides telling the host.
   void Turn(int parameter, float value) {
     if (DISTRHO_NAMESPACE::IsRemembered(parameter)) {
-      plugin_->bridge.turns.Post(parameter, value);
+      plugin_->bridge().turns.Post(parameter, value);
     }
   }
 
@@ -43,7 +44,7 @@ class WindowLink {
       std::memcpy(bytes, &value, sizeof value);
       for (unsigned char byte : bytes) hash = (hash ^ byte) * 1099511628211ull;
     };
-    const auto& s = plugin_->bridge.snapshot;
+    const auto& s = plugin_->bridge().snapshot;
     for (const auto& v : s.voices) {
       add(v.pitch);
       add(v.pan);

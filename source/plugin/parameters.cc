@@ -4,8 +4,10 @@
 #include "plugin/parameters.h"
 
 #include <cstdint>
+#include <vector>
 
 #include "DistrhoDetails.hpp"
+#include "music/scale.h"
 
 namespace multivoicer {
 
@@ -184,6 +186,40 @@ const ParameterInfo kParameters[kNumParameters] = {
     {"Room decay", "roomdecay", "s", 2, 0.3f, 6, kLogarithmic},
     {"Room tone", "roomtone", "%", 50, 0, 100, kSmooth},
 };
+
+std::vector<const char*> ParameterChoices(int parameter) {
+  switch (parameter) {
+    case kRetiredFrozen:
+      return {"-", "- "};
+    case kPadNotes:
+      return {"Held chord", "Follow keys"};
+    case kControlKeys:
+      return {"Off", "On"};
+    case kKey:
+      return {"C",     "C#/Db", "D",     "D#/Eb", "E",     "F",
+              "F#/Gb", "G",     "G#/Ab", "A",     "A#/Bb", "B"};
+    case kScale: {
+      std::vector<const char*> names;
+      for (const Scale& scale : kScales) names.push_back(scale.name);
+      return names;
+    }
+    case kInputDriveModel:
+    case kPadDriveModel:
+    case kChordDriveModel:
+    case kAutoDriveModel:
+      return {"Tape", "Tube", "Clip"};
+    case kWheelOrder:
+      return {"Fifths", "Semitones"};
+    case kSlideLimit:
+      return {"1", "2", "Scale step", "5", "12", "No limit"};
+    case kPanMode:
+      return {"Standard", "Custom", "Choir"};
+    case kTuneTarget:
+      return {"Scale", "Held keys"};
+    default:
+      return {};
+  }
+}
 
 bool IsRemembered(int parameter) {
   switch (parameter) {
