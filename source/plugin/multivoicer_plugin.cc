@@ -40,6 +40,16 @@ constexpr char kSongMemoryKey[] = "moves";
 constexpr char kPadTrackKey[] = "pads";
 constexpr char kNothing[] = "-";
 
+// Returns false for infinity, for what is no number, and from 1e6 up. Looks at
+// the bits, since fast maths would remove a check for what is no number.
+bool IsUsable(float value) {
+  uint32_t bits;
+  std::memcpy(&bits, &value, sizeof bits);
+  constexpr uint32_t kWithoutSign = 0x7FFFFFFF;
+  constexpr uint32_t kMillion = 0x49742400;
+  return (bits & kWithoutSign) < kMillion;
+}
+
 std::vector<uint8_t> Decode(const char* text) {
   if (!text || !text[0] || text[0] == kNothing[0]) return {};
   return d_getChunkFromBase64String(text);
@@ -113,7 +123,7 @@ float MultivoicerPlugin::getParameterValue(uint32_t index) const {
 
 void MultivoicerPlugin::setParameterValue(uint32_t index, float value) {
   if (index >= kNumParameters) return;
-  if (!(std::fabs(value) < 1e6f)) return;
+  if (!IsUsable(value)) return;
   const ParameterInfo& info = kParameters[index];
   parameters_[index].store(std::clamp(value, info.lowest, info.highest),
                            kRelaxed);

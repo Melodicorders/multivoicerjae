@@ -92,7 +92,8 @@ TEST_F(MultivoicerPluginTest, KeepsParametersInTheirRange) {
   host_.setParameterValue(kFormant, highest + 1);
   EXPECT_EQ(host_.getParameterValue(kFormant), highest);
   host_.setParameterValue(kFormant, 1);
-  for (float broken : {std::numeric_limits<float>::infinity(), -1e7f}) {
+  for (float broken : {std::numeric_limits<float>::quiet_NaN(),
+                       std::numeric_limits<float>::infinity(), -1e7f}) {
     SCOPED_TRACE(broken);
     host_.setParameterValue(kFormant, broken);
     EXPECT_EQ(host_.getParameterValue(kFormant), 1);
