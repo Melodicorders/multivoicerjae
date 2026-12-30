@@ -261,9 +261,9 @@ static const D defs[kCount] = {
     {"Room, Pad", "roompad", "%", 0, 0, 100, A},
     {"Room decay", "roomdecay", "s", 2, .3f, 6, G},
     {"Room tone", "roomtone", "%", 50, 0, 100, A}};
-// What the song remembers (SongTrack.hpp): all settings but the commands, which
-// the pad track has, the keyboard's own habits, how the wheel is drawn, and the
-// retired ones that nothing reads any more
+// What the song remembers (song/song_memory.h): all settings but the commands,
+// which the pad track has, the keyboard's own habits, how the wheel is drawn,
+// and the retired ones that nothing reads any more
 static constexpr bool remembered(int i) {
   return !(i == kSustain || i == kPadAgain || i == kTranspose ||
            i == kControlKeys || i == kKeyBase || i == kWheel || i == kDetune ||

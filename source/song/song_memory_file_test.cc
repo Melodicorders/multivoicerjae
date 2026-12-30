@@ -10,7 +10,7 @@
 #include <random>
 #include <vector>
 
-#include "SongTrack.hpp"
+#include "song/song_memory.h"
 
 namespace multivoicer {
 namespace {

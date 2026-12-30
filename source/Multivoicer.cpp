@@ -2,9 +2,9 @@
 
 #include "PadTrack.hpp"
 #include "Shared.hpp"
-#include "SongTrack.hpp"
 #include "extra/Base64.hpp"
 #include "extra/ScopedDenormalDisable.hpp"
+#include "song/song_memory.h"
 START_NAMESPACE_DISTRHO
 class Multivoicer : public MvPlugin {
   std::unique_ptr<Harm> h;
@@ -249,7 +249,7 @@ class Multivoicer : public MvPlugin {
     h->setSustain(false);
   }
   // ---- the song memory: what every setting is at each place in the song.
-  // SongTrack.hpp has the rules; here is who turned what, and where While
+  // song/song_memory.h has the rules; here is who turned what, and where While
   // nothing was recorded it stays out of the way: settings are the parameters.
   // Afterwards they are the song's, and a parameter only tells what the host
   // last said

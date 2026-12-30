@@ -1,6 +1,8 @@
 // Copyright 2026 Jae
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "song/song_memory.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -8,8 +10,6 @@
 #include <random>
 #include <utility>
 #include <vector>
-
-#include "SongTrack.hpp"
 
 namespace multivoicer {
 namespace {
