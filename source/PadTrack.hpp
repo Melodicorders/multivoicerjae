@@ -128,20 +128,21 @@ struct PadTrack {
       I(s.nv);
       I(s.jr);
       I(s.jm);
-      const FxSet &x = s.fx.fx, &y = s.fx.hfx;
+      const multivoicer::EffectsSettings &x = s.fx.fx, &y = s.fx.hfx;
       const float f[NF] = {
-          s.fx.gain,      s.fx.drift,     s.fx.follow,    s.fx.formant,
-          s.fx.bend,      s.fx.pan.width, s.fx.pan.start, s.fx.pan.min,
-          s.fx.pan.slope, x.hp,           x.drive,        x.lowHz,
-          x.low,          x.highHz,       x.high,         x.lp,
-          x.trim,         s.fx.hgain,     s.fx.hformant,  y.hp,
-          y.drive,        y.lowHz,        y.low,          y.highHz,
-          y.high,         y.lp,           y.trim,         x.chorus,
-          y.chorus,       s.fx.wet,       s.fx.hwet};
+          s.fx.gain,       s.fx.drift,      s.fx.follow,     s.fx.formant,
+          s.fx.bend,       s.fx.pan.width,  s.fx.pan.start,  s.fx.pan.min,
+          s.fx.pan.slope,  x.high_pass_hz,  x.drive_percent, x.low_boost_hz,
+          x.low_boost_db,  x.high_boost_hz, x.high_boost_db, x.low_pass_hz,
+          x.trim,          s.fx.hgain,      s.fx.hformant,   y.high_pass_hz,
+          y.drive_percent, y.low_boost_hz,  y.low_boost_db,  y.high_boost_hz,
+          y.high_boost_db, y.low_pass_hz,   y.trim,          x.chorus,
+          y.chorus,        s.fx.wet,        s.fx.hwet};
       put(f, 4 * NF);
       I(s.fx.unison);
       I(s.fx.pan.mode);
-      I(x.on | y.on << 1 | x.model << 2 | y.model << 4 | s.v3 << 6);
+      I(x.enabled | y.enabled << 1 | static_cast<int>(x.drive_model) << 2 |
+        static_cast<int>(y.drive_model) << 4 | s.v3 << 6);
       for (int k = 0; k < s.nv; k++) {
         const auto& v = s.v[k];
         I(v.key);
@@ -238,7 +239,7 @@ struct PadTrack {
         };
         Harm::Fx& F = s.fx;
         F = Harm::Fx();
-        F.fx = F.hfx = FxSet();
+        F.fx = F.hfx = multivoicer::EffectsSettings();
         F.hgain = 0.9f;
         F.hformant = 0;
         s.v3 = true;
@@ -253,7 +254,7 @@ struct PadTrack {
           F.pan.min = 0;
           F.pan.slope = C(f[3], 0, 1) / 36;
           const float t = C(f[2], 0, 1);
-          F.fx.lp = t > 0.95f ? 20000 : 250 * std::pow(72.f, t);
+          F.fx.low_pass_hz = t > 0.95f ? 20000 : 250 * std::pow(72.f, t);
         } else {
           F.gain = f[0];
           F.drift = f[1];
@@ -268,14 +269,14 @@ struct PadTrack {
           const int m = u[2];
           if (m < 0 || m > 127 || (m >> 2 & 3) > 2 || (m >> 4 & 3) > 2)
             return clear(), false;
-          auto G = [&](FxSet& x, const float* q) {
-            x.hp = C(q[0], 20, 1000);
-            x.drive = C(q[1], 0, 100);
-            x.lowHz = C(q[2], 60, 600);
-            x.low = C(q[3], -12, 12);
-            x.highHz = C(q[4], 1500, 12000);
-            x.high = C(q[5], -12, 12);
-            x.lp = C(q[6], 200, 20000);
+          auto G = [&](multivoicer::EffectsSettings& x, const float* q) {
+            x.high_pass_hz = C(q[0], 20, 1000);
+            x.drive_percent = C(q[1], 0, 100);
+            x.low_boost_hz = C(q[2], 60, 600);
+            x.low_boost_db = C(q[3], -12, 12);
+            x.high_boost_hz = C(q[4], 1500, 12000);
+            x.high_boost_db = C(q[5], -12, 12);
+            x.low_pass_hz = C(q[6], 200, 20000);
             x.trim = C(q[7], 0, 16);
           };
           G(F.fx, f + 9);
@@ -286,10 +287,10 @@ struct PadTrack {
           F.hfx.chorus = C(f[28], 0, 1);
           F.wet = C(f[29], 0, 1);
           F.hwet = C(f[30], 0, 1);
-          F.fx.on = m & 1;
-          F.hfx.on = m >> 1 & 1;
-          F.fx.model = m >> 2 & 3;
-          F.hfx.model = m >> 4 & 3;
+          F.fx.enabled = m & 1;
+          F.hfx.enabled = m >> 1 & 1;
+          F.fx.drive_model = static_cast<multivoicer::DriveModel>(m >> 2 & 3);
+          F.hfx.drive_model = static_cast<multivoicer::DriveModel>(m >> 4 & 3);
           s.v3 = nf != NF || m >> 6;
         }
         F.unison = u[0];

@@ -76,37 +76,37 @@ class Multivoicer : public MvPlugin {
     p.tuneKeys = g(kTuneTo) > .5f;
     p.diatonic = g(kScale) > .5f;
     // the microphone's strip, then the three on the way out
-    FxSet& f = p.fx;
-    f.on = g(kFxOn) > .5f;
-    f.gate = g(kGate);
-    f.hp = g(kHp);
-    f.deess = g(kDeess);
-    f.comp = g(kComp);
+    multivoicer::EffectsSettings& f = p.fx;
+    f.enabled = g(kFxOn) > .5f;
+    f.gate_db = g(kGate);
+    f.high_pass_hz = g(kHp);
+    f.de_ess_percent = g(kDeess);
+    f.threshold_db = g(kComp);
     f.ratio = g(kRatio);
-    f.drive = g(kDrive);
-    f.lowHz = g(kLowHz);
-    f.low = g(kLow);
-    f.highHz = g(kHighHz);
-    f.high = g(kHigh);
-    f.lp = g(kLp);
-    f.model = pick(kModel, 2);
-    auto strip = [&](FxSet& q, int at, int model) {
-      q.on = g(at) > .5f;
-      q.hp = g(at + 1);
-      q.drive = g(at + 2);
-      q.lowHz = g(at + 3);
-      q.low = g(at + 4);
-      q.highHz = g(at + 5);
-      q.high = g(at + 6);
-      q.lp = g(at + 7);
-      q.model = pick(model, 2);
+    f.drive_percent = g(kDrive);
+    f.low_boost_hz = g(kLowHz);
+    f.low_boost_db = g(kLow);
+    f.high_boost_hz = g(kHighHz);
+    f.high_boost_db = g(kHigh);
+    f.low_pass_hz = g(kLp);
+    f.drive_model = static_cast<multivoicer::DriveModel>(pick(kModel, 2));
+    auto strip = [&](multivoicer::EffectsSettings& q, int at, int model) {
+      q.enabled = g(at) > .5f;
+      q.high_pass_hz = g(at + 1);
+      q.drive_percent = g(at + 2);
+      q.low_boost_hz = g(at + 3);
+      q.low_boost_db = g(at + 4);
+      q.high_boost_hz = g(at + 5);
+      q.high_boost_db = g(at + 6);
+      q.low_pass_hz = g(at + 7);
+      q.drive_model = static_cast<multivoicer::DriveModel>(pick(model, 2));
     };
     strip(p.chordFx, kCFxOn, kCModel);
     strip(p.harmFx, kHFxOn, kHModel);
     strip(p.padFx, kPFxOn, kPModel);
     if (g(kTone) < 99.5f)
-      p.chordFx.lp = std::min(
-          p.chordFx.lp,
+      p.chordFx.low_pass_hz = std::min(
+          p.chordFx.low_pass_hz,
           std::max(
               300.f,
               250 *
@@ -1098,8 +1098,9 @@ class Multivoicer : public MvPlugin {
     snap.fixed.store(h->voiced && h->p.tuneLead ? 100 * (h->corr + h->wob) : 0,
                      rx);
     snap.note.store(h->note, rx);
-    snap.press.store(h->inC.grComp, rx);
-    snap.ess.store(-20 * std::log10(std::max(h->inC.grDe, 1e-3f)), rx);
+    snap.press.store(h->inC.compressor_reduction_db(), rx);
+    snap.ess.store(-20 * std::log10(std::max(h->inC.de_esser_gain(), 1e-3f)),
+                   rx);
     for (int i = 0; i < 5; i++) {
       snap.meter[i].store(
           std::max(h->peak[i], snap.meter[i].load(rx) *

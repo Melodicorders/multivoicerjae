@@ -11,9 +11,9 @@
 #include <cstdint>
 #include <cstring>
 
-#include "Chain.hpp"
 #include "Room.hpp"
 #include "dsp/delay.h"
+#include "dsp/effects_strip.h"
 // How far from the centre a note may sit, 0..1, as a function of its pitch
 struct Pan {
   int mode = 0;
@@ -40,7 +40,8 @@ struct Params {
   float wheel = 0;  // wheel: closes the chord's low-pass, for the hand
   float lead = 1.0f, voices = 0.9f, harm = 0.9f, harmFormant = 0;
   bool harmOn = true;
-  FxSet fx, chordFx, harmFx, padFx;  // fx: the microphone's
+  multivoicer::EffectsSettings fx, chordFx, harmFx,
+      padFx;  // fx: the microphone's
   float send[4] = {0, 0, 0, 0}, decay = 2,
         roomTone = 0.5f;  // how much of the singer, MIDI, Auto and the pad goes
                           // into the room, after the faders; the room's decay,
@@ -134,9 +135,9 @@ struct Harm {
     float gain, drift, follow, formant, bend;
     int unison;
     Pan pan;
-    FxSet fx;
+    multivoicer::EffectsSettings fx;
     float hgain, hformant;
-    FxSet hfx;
+    multivoicer::EffectsSettings hfx;
     float wet = 0, hwet = 0;
   };  // what a layer is playing with. h: its harmonizer voices. wet: its send
       // into the room
@@ -222,7 +223,7 @@ struct Harm {
                                                                              the
                                                                              lamp
                                                                            */
-  Chain inC, chordC, harmC, caughtC, caughtH, padC,
+  multivoicer::EffectsStrip inC, chordC, harmC, caughtC, caughtH, padC,
       padS; /* padS: the pad's strip once more, for what a caught pad brought
                into the room */
   Room room_;
@@ -295,9 +296,10 @@ struct Harm {
     sus = 0;
     rng = 12345;
     rng2 = 54321;
-    inC.prepare(fs, 1);
-    for (Chain* c : {&chordC, &harmC, &caughtC, &caughtH, &padC, &padS})
-      c->prepare(fs);
+    inC.Prepare(fs, 1);
+    for (multivoicer::EffectsStrip* c :
+         {&chordC, &harmC, &caughtC, &caughtH, &padC, &padS})
+      c->Prepare(fs);
     cutN = 0;
     empty();
     cutN = 0;
@@ -414,8 +416,9 @@ struct Harm {
   bool jumped = false;
   void jump() {
     for (auto& e : echo) e.Jump();
-    for (Chain* c : {&chordC, &harmC, &caughtC, &caughtH, &padC, &padS})
-      c->jump();
+    for (multivoicer::EffectsStrip* c :
+         {&chordC, &harmC, &caughtC, &caughtH, &padC, &padS})
+      c->Jump();
     empty();
     jumped = true;
     for (auto& c : phys) c = std::min<uint8_t>(c, 1);
@@ -423,17 +426,18 @@ struct Harm {
   int effU() const {
     return p.pan.mode == 2 ? 3 : std::clamp(p.unison, 1, 3);
   }  // choir is always three to a note
-  static FxSet strip(FxSet f) {
-    f.gate = -80;
-    f.deess = 0;
-    f.comp = 0;
+  static multivoicer::EffectsSettings strip(multivoicer::EffectsSettings f) {
+    f.gate_db = -80;
+    f.de_ess_percent = 0;
+    f.threshold_db = 0;
     f.trim = 1;
     return f;
   }  // dynamics belong to the microphone
-  FxSet chordSet() const {
-    FxSet f = strip(p.chordFx);
+  multivoicer::EffectsSettings chordSet() const {
+    multivoicer::EffectsSettings f = strip(p.chordFx);
     if (p.wheel > 0.001f)
-      f.lp = f.lp * std::exp2(p.wheel * std::log2(250 / f.lp));
+      f.low_pass_hz =
+          f.low_pass_hz * std::exp2(p.wheel * std::log2(250 / f.low_pass_hz));
     return f;
   }
   Fx liveFx() const {
@@ -1894,9 +1898,10 @@ struct Harm {
     yl *= ng;
     yr *= ng;  // a chord of n is held at the loudness of one; an interval voice
                // has its own fader and is left alone
-    Chain &c = pad ? caughtC : chordC, &h = pad ? caughtH : harmC;
-    c.run(yl, yr, 0);
-    h.run(fl, fr, 0);
+    multivoicer::EffectsStrip &c = pad ? caughtC : chordC,
+                              &h = pad ? caughtH : harmC;
+    c.Process(yl, yr, 0);
+    h.Process(fl, fr, 0);
     yl *= Y.gain;
     yr *= Y.gain;
     fl *= Y.hgain;
@@ -1912,14 +1917,14 @@ struct Harm {
       if (wetG[0] > 0 || wetG[1] > 0) {
         wl = wetG[0] * yl + wetG[1] * fl;
         wr = wetG[0] * yr + wetG[1] * fr;
-        padS.run(wl, wr, 0);
+        padS.Process(wl, wr, 0);
       }
     } else if (sendG[1] > 0 || sendG[2] > 0)
       into(sendG[1] * yl + sendG[2] * fl, sendG[1] * yr + sendG[2] * fr);
     yl += fl;
     yr += fr;
     if (pad) {
-      padC.run(yl, yr, 0);
+      padC.Process(yl, yr, 0);
       padG += 0.004f * r44 * (p.padGain - padG);
       yl *= padG;
       yr *= padG;
@@ -2200,16 +2205,17 @@ struct Harm {
     Fx fl = liveFx(), fp = padFx();
     const K kl{coef(p.attackMs / 2.2f, fs), coef(p.releaseMs / 2.2f, fs), 0},
         kq{coef(p.padInMs / 2.2f, fs), coef(p.padOutMs / 2.2f, fs), 0};
-    inC.t = p.fx;
-    chordC.t = fl.fx;
-    harmC.t = fl.hfx;
-    caughtC.t = caught.fx;
-    caughtH.t = caught.hfx;
-    padC.t = padS.t = strip(p.padFx);
+    inC.SetTarget(p.fx);
+    chordC.SetTarget(fl.fx);
+    harmC.SetTarget(fl.hfx);
+    caughtC.SetTarget(caught.fx);
+    caughtH.SetTarget(caught.hfx);
+    padC.SetTarget(strip(p.padFx));
+    padS.SetTarget(strip(p.padFx));
     for (int i = 0; i < N; i++) {
       float m = x[i], m2 = m;
       hear(0, m, m);
-      inC.run(m, m2, m);
+      inC.Process(m, m2, m);
       buf[n & RM] = m;
       d1 += dk * (m - d1);
       d2 += dk * (d1 - d2);
@@ -2227,8 +2233,8 @@ struct Harm {
         if (state != Ringing) watch();
         if (c != catches) {
           fp = padFx();
-          caughtC.t = caught.fx;
-          caughtH.t = caught.hfx;
+          caughtC.SetTarget(caught.fx);
+          caughtH.SetTarget(caught.hfx);
         }
         if (padOpen && padOpenAt >= 0 && n - padOpenAt >= (int64_t)(0.15f * fs))
           padOpen = false;
