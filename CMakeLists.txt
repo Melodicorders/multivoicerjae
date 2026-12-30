@@ -57,6 +57,7 @@ dpf_add_plugin(Multivoicer
             source/engine/copy_leveler.cc
             source/engine/grain_player.cc
             source/engine/just_tuner.cc
+            source/engine/pad_snapshot.cc
             source/engine/period_tracker.cc
             source/engine/pitch_corrector.cc
             source/engine/pitch_detector.cc

@@ -26,6 +26,7 @@ add_library(release_flags STATIC
   ${source}/engine/copy_leveler.cc
   ${source}/engine/grain_player.cc
   ${source}/engine/just_tuner.cc
+  ${source}/engine/pad_snapshot.cc
   ${source}/engine/period_tracker.cc
   ${source}/engine/pitch_corrector.cc
   ${source}/engine/pitch_detector.cc
@@ -57,6 +58,7 @@ add_executable(unit_tests
   ${source}/engine/copy_leveler_test.cc
   ${source}/engine/grain_player_test.cc
   ${source}/engine/just_tuner_test.cc
+  ${source}/engine/pad_snapshot_test.cc
   ${source}/engine/period_tracker_test.cc
   ${source}/engine/pitch_corrector_test.cc
   ${source}/engine/pitch_detector_test.cc

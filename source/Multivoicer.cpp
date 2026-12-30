@@ -559,7 +559,7 @@ class Multivoicer : public MvPlugin {
       if (i >= 0)
         track->e[i].shot = s;
       else
-        track->shot[s].used = false;
+        track->shot[s].is_used = false;
     }
     pend.on = false;
   }
