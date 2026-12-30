@@ -72,6 +72,8 @@ dpf_add_plugin(Multivoicer
             source/engine/vowel_finder.cc
             source/music/interval.cc
             source/music/nearest_note.cc
+            source/song/pad_track.cc
+            source/song/pad_track_file.cc
             source/song/song_memory.cc
             source/song/song_memory_file.cc
   FILES_UI source/UI.cpp)

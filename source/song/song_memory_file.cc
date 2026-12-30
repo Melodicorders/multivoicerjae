@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "song/finite.h"
+#include "song/put_bytes.h"
 #include "song/song_memory.h"
 
 namespace multivoicer {
@@ -24,13 +25,6 @@ constexpr size_t kHeaderSize = 16;
 constexpr size_t kSettingSize = 9;
 constexpr size_t kStretchSize = 16;
 constexpr size_t kChangeSize = 12;
-
-template <typename T>
-void Put(T value, std::vector<uint8_t>& bytes) {
-  const size_t end = bytes.size();
-  bytes.resize(end + sizeof value);
-  std::memcpy(bytes.data() + end, &value, sizeof value);
-}
 
 // Returns the next number and moves on. There must be enough bytes left.
 template <typename T>
