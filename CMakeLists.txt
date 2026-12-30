@@ -7,6 +7,13 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# the flags the plugin was developed and tested with (DPF's Makefile sets them; its CMake module does not)
+if(MSVC)
+  add_compile_options(/fp:fast)
+else()
+  add_compile_options(-ffast-math)
+endif()
+
 # keep the builder's folder names out of the plugin (__FILE__ in assertions, debug info)
 if(MSVC)
   file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/" build_prefix)

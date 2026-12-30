@@ -69,3 +69,15 @@ diff -ru a/distrho/src/DistrhoPluginVST3.cpp b/distrho/src/DistrhoPluginVST3.cpp
          return V3_TRUE;
      }
  
+diff -ru a/dgl/src/pugl-upstream/src/win_gl.c b/dgl/src/pugl-upstream/src/win_gl.c
+--- a/dgl/src/pugl-upstream/src/win_gl.c
++++ b/dgl/src/pugl-upstream/src/win_gl.c
+@@ -121,7 +121,7 @@
+   ensureHint(view, PUGL_SAMPLES, 0);
+   ensureHint(view, PUGL_SAMPLE_BUFFERS, view->hints[PUGL_SAMPLES] > 0);
+   ensureHint(view, PUGL_DOUBLE_BUFFER, 1);
+-  ensureHint(view, PUGL_SWAP_INTERVAL, 1);
++  ensureHint(view, PUGL_SWAP_INTERVAL, 0); // Multivoicer patch: waiting for the screen would hold up the host's window too
+ 
+   // clang-format off
+   const int pixelAttrs[] = {
