@@ -11,9 +11,9 @@
 #include <cstdint>
 #include <cstring>
 
-#include "Room.hpp"
 #include "dsp/delay.h"
 #include "dsp/effects_strip.h"
+#include "dsp/reverb.h"
 // How far from the centre a note may sit, 0..1, as a function of its pitch
 struct Pan {
   int mode = 0;
@@ -226,7 +226,7 @@ struct Harm {
   multivoicer::EffectsStrip inC, chordC, harmC, caughtC, caughtH, padC,
       padS; /* padS: the pad's strip once more, for what a caught pad brought
                into the room */
-  Room room_;
+  multivoicer::Reverb room_;
   float sendG[4], wetG[2], inRoom[2], last[2], cut[2];
   int cutN, tailN = -1;
   float tailOf[2];
@@ -266,7 +266,7 @@ struct Harm {
     dk = 1 - std::exp(-2 * (float)M_PI * 2707 / fs);
     r44 = 44100 / fs;
     for (auto& e : echo) e.Prepare(fs);
-    room_.prepare(fs);
+    room_.Prepare(fs);
     roomOn = false;
     reset();
   }
@@ -1942,8 +1942,8 @@ struct Harm {
     if (tailN < 0 || tailOf[0] != p.decay || tailOf[1] != p.roomTone) {
       tailOf[0] = p.decay;
       tailOf[1] = p.roomTone;
-      room_.set(p.decay, p.roomTone);
-      tailN = room_.tail();
+      room_.SetShape(p.decay, p.roomTone);
+      tailN = room_.TailSamples();
     }
     return tailN;
   }  // samples, for the host
@@ -2183,7 +2183,7 @@ struct Harm {
   float kp = 0, kp2 = 0, kj = 0, kv = 0;
   void process(const float* x, float* L, float* R, int N) {
     jumped = false;
-    if (roomOn) room_.set(p.decay, p.roomTone);
+    if (roomOn) room_.SetShape(p.decay, p.roomTone);
     live_.pan = p.pan;
     live_.mul = 1;
     revoice();
@@ -2284,14 +2284,14 @@ struct Harm {
       // sounds again it is emptied, so that it starts as new
       if (roomOn || inRoom[0] != 0 || inRoom[1] != 0) {
         if (!roomOn) {
-          room_.clear();
-          room_.set(p.decay, p.roomTone);
+          room_.Clear();
+          room_.SetShape(p.decay, p.roomTone);
           roomOn = true;
         }
-        room_.run(inRoom[0], inRoom[1], last[0], last[1]);
+        room_.Process(inRoom[0], inRoom[1], last[0], last[1]);
         a += last[0];
         b += last[1];
-        if (!room_.ringing() && inRoom[0] == 0 && inRoom[1] == 0) {
+        if (!room_.IsRinging() && inRoom[0] == 0 && inRoom[1] == 0) {
           roomOn = false;
           last[0] = last[1] = 0;
         }
