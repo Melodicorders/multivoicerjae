@@ -62,8 +62,9 @@ class Multivoicer : public MvPlugin {
     p.releaseMs = g(kRelease);
     p.maxSlide = (int)(g(kMaxSlide) + .5f);
     p.wheel = wheel;
-    p.pan = {(int)(g(kPanMode) + .5f), g(kWidth) * .01f, g(kPanStart),
-             g(kPanMin) * .01f, g(kPanSlope) * .01f / 12};
+    p.pan = {static_cast<multivoicer::PanMode>((int)(g(kPanMode) + .5f)),
+             g(kWidth) * .01f, g(kPanStart), g(kPanMin) * .01f,
+             g(kPanSlope) * .01f / 12};
     p.unison = (int)(g(kCopies) + .5f);
     p.follow = g(kFollow) * .01f;
     p.driftCents = g(kDrift);
@@ -132,12 +133,12 @@ class Multivoicer : public MvPlugin {
     p.decay = g(kRoomDecay);
     p.roomTone = g(kRoomTone) * .01f;
 
-    const int si = pick(kScale, kNumScales - 1);
-    int m =
-        si == kCustom ? (int)(g(kScaleMask) + .5f) & 0xFFF : scales[si].mask;
+    const int si = pick(kScale, multivoicer::kNumScales - 1);
+    int m = si == multivoicer::kCustomScale ? (int)(g(kScaleMask) + .5f) & 0xFFF
+                                            : multivoicer::kScales[si].mask;
     if (!m) m = 1;
     const int k = pick(kKey, 11);
-    p.scaleMask = ((m << k) | (m >> (12 - k))) & 0xFFF;
+    p.scaleMask = multivoicer::ScaleMaskInKey(m, k);
     p.padGain = db(g(kPadLevel));
     p.padWidth = g(kPadWidth) * .01f;
     p.padMotion = g(kPadMotion) * .01f;
@@ -739,12 +740,12 @@ class Multivoicer : public MvPlugin {
       en({"C", "C#/Db", "D", "D#/Eb", "E", "F", "F#/Gb", "G", "G#/Ab", "A",
           "A#/Bb", "B"});
     if (i == kScale) {
-      auto* e = new ParameterEnumerationValue[kNumScales];
-      for (int k = 0; k < kNumScales; k++) {
+      auto* e = new ParameterEnumerationValue[multivoicer::kNumScales];
+      for (int k = 0; k < multivoicer::kNumScales; k++) {
         e[k].value = k;
-        e[k].label = scales[k].name;
+        e[k].label = multivoicer::kScales[k].name;
       }
-      p.enumValues.count = kNumScales;
+      p.enumValues.count = multivoicer::kNumScales;
       p.enumValues.restrictedMode = true;
       p.enumValues.values = e;
     }

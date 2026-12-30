@@ -58,6 +58,9 @@ static Color hueOf(float fifths, float L = .77f, float C = .125f) {
   return oklch(L, C, 25 + 30 * fifths);
 }
 using Clock = std::chrono::steady_clock;
+using multivoicer::kCustomScale;
+using multivoicer::kNumScales;
+using multivoicer::kScales;
 static constexpr auto rx = std::memory_order_relaxed;
 struct Box {
   float x, y, w, h;
@@ -69,14 +72,14 @@ struct Box {
 // whose signature has the fewest accidentals; the scale's notes follow from it
 static int tonicPos(int key, int scale) {
   int t = (key * 7) % 12;
-  const int sig = scales[scale].sig;
+  const int sig = kScales[scale].signature;
   const int lo = sig < -1 ? -6 : -5;
   while (t + sig > lo + 11) t -= 12;
   while (t + sig < lo) t += 12;
   return t;
 }
 static std::string noteName(int midi, int key, int scale, bool octave = true) {
-  const int t = tonicPos(key, scale) + scales[scale].low,
+  const int t = tonicPos(key, scale) + kScales[scale].lowest_fifth,
             pc = ((midi % 12) + 12) % 12;
   int p = (pc * 7) % 12;
   while (p > t + 11) p -= 12;
@@ -212,7 +215,8 @@ class MvUI : public UI {
   bool semi() const { return v[kWheel] > .5f; }
   int mask() const {
     const int s = scale_();
-    return s == kCustom ? (int)std::lround(v[kScaleMask]) | 1 : scales[s].mask;
+    return s == kCustomScale ? (int)std::lround(v[kScaleMask]) | 1
+                             : kScales[s].mask;
   }
   bool inKey(int midi) const {
     return mask() >> ((((midi - key()) % 12) + 12) % 12) & 1;
@@ -1261,8 +1265,8 @@ class MvUI : public UI {
     const bool h = isHot(q.p) || menu == 100;
     rr(q.b, 6, h ? kEdge : kDark);
     const std::string s =
-        scale_() ? keyName(key(), scale_()) + " " + scales[scale_()].name
-                 : scales[0].name;
+        scale_() ? keyName(key(), scale_()) + " " + kScales[scale_()].name
+                 : kScales[0].name;
     txt(q.b.x + 9, q.b.y + q.b.h / 2 + .5f, s.c_str(), s.size() > 17 ? 13 : 15,
         kText, ALIGN_LEFT | ALIGN_MIDDLE, true);
     tri(q.b.x + q.b.w - 10, q.b.y + q.b.h / 2, 4, false, kDim);
@@ -1387,7 +1391,8 @@ class MvUI : public UI {
       const std::string n =
           in && !de
               ? noteName(60 + pc, k, s, false)
-              : keyName(pc, std::max(s, 1) == kCustom ? 1 : std::max(s, 1));
+              : keyName(pc,
+                        std::max(s, 1) == kCustomScale ? 1 : std::max(s, 1));
       mid(WX + std::cos(c) * (WR + Wr) / 2, WY + std::sin(c) * (WR + Wr) / 2, n,
           top  ? 21
           : in ? 17
@@ -1433,7 +1438,7 @@ class MvUI : public UI {
       mid(WX, WY - 1, noteName(r, k, s), 32, h, true);
       std::snprintf(b, 16, "%+d", (int)std::lround(c));
       mid(WX, WY + 27, b, 15, kDim);
-    } else if (s == kCustom)
+    } else if (s == kCustomScale)
       mid(WX, WY, hotRow == -2 ? "Add or remove" : "Click notes", 14, kDim);
   }
   // ================================================================ the stage:
@@ -2480,7 +2485,7 @@ class MvUI : public UI {
         rr(q, 4, kYou);
       else if (h == i)
         rr(q, 4, kEdge);
-      txt(q.x + 9, q.y + 13.5f, scales[i].name, 15, on ? kDark : kText,
+      txt(q.x + 9, q.y + 13.5f, kScales[i].name, 15, on ? kDark : kText,
           ALIGN_LEFT | ALIGN_MIDDLE, on);
     }
   }
@@ -2746,7 +2751,7 @@ class MvUI : public UI {
     if (!b) return;
     const int m = mask() ^ (1 << b);
     once(kScaleMask, (float)m);
-    if (scale_() != kCustom) once(kScale, kCustom);
+    if (scale_() != kCustomScale) once(kScale, kCustomScale);
     repaint();
   }
   float angle(double x, double y) const {
@@ -3108,7 +3113,7 @@ class MvUI : public UI {
       if (moved < .25f) {
         const int f = (int)std::lround(angle(x, y) - wheelFrom),
                   g = ((f % 12) + 12) % 12;
-        if (scale_() == kCustom)
+        if (scale_() == kCustomScale)
           toggleNote(semi() ? g : (g * 7) % 12);
         else
           turnTo(f);

@@ -14,27 +14,17 @@
 #include "dsp/delay.h"
 #include "dsp/effects_strip.h"
 #include "dsp/reverb.h"
-// How far from the centre a note may sit, 0..1, as a function of its pitch
-struct Pan {
-  int mode = 0;
-  float width = 0.7f, start = 45, min = 0,
-        slope = 0.0208f;  // 0 standard: pitch ~ pan^2, a parabola with its tip
-                          // at A2. 1 custom: a floor, then a straight line. 2
-                          // choir: fills the custom shape
-  float at(float k) const {
-    if (mode == 0) {
-      const float u = std::clamp((k - 45) / 36.f, 0.f, 1.f);
-      return width * std::sqrt(u);
-    }
-    return std::clamp(min + slope * std::max(k - start, 0.f), 0.f, 1.f);
-  }
-};
+#include "music/interval.h"
+#include "music/just_intonation.h"
+#include "music/pan_shape.h"
+#include "music/scale.h"
+
 struct Params {
   float attackMs = 15, releaseMs = 120, slideMs = 250;
   int maxSlide =
       5;  // slideMs: time to cover 95% of the interval; below 10 = re-attack.
           // maxSlide: 1, 2, one step of the scale, 5, 12 semitones, no limit
-  Pan pan;
+  multivoicer::PanShape pan;
   int unison = 1;
   float follow = 0.45f, driftCents = 5, formantTrack = 0.08f, formantSt = 0;
   float wheel = 0;  // wheel: closes the chord's low-pass, for the hand
@@ -128,13 +118,13 @@ struct Harm {
     int64_t balAt;
     double net;
     float nSm, gain, hgain;
-    Pan pan;
+    multivoicer::PanShape pan;
     float mul;
   };  // mul: the pad's own width on top of the caught shape
   struct Fx {
     float gain, drift, follow, formant, bend;
     int unison;
-    Pan pan;
+    multivoicer::PanShape pan;
     multivoicer::EffectsSettings fx;
     float hgain, hformant;
     multivoicer::EffectsSettings hfx;
@@ -309,7 +299,7 @@ struct Harm {
     for (auto& v : peak) v = 0;
     note = ivNote = 60;
     lastU = effU();
-    choir = p.pan.mode == 2;
+    choir = p.pan.mode == multivoicer::PanMode::kChoir;
     since = ivSince = 0;
     slow = 69;
     lineN = lineAt = 0;
@@ -424,7 +414,9 @@ struct Harm {
     for (auto& c : phys) c = std::min<uint8_t>(c, 1);
   }
   int effU() const {
-    return p.pan.mode == 2 ? 3 : std::clamp(p.unison, 1, 3);
+    return p.pan.mode == multivoicer::PanMode::kChoir
+               ? 3
+               : std::clamp(p.unison, 1, 3);
   }  // choir is always three to a note
   static multivoicer::EffectsSettings strip(multivoicer::EffectsSettings f) {
     f.gate_db = -80;
@@ -1109,7 +1101,7 @@ struct Harm {
   }
   // ---- keys
   float cap(const Layer& Y, float key) const {
-    return std::min(1.f, Y.pan.at(key) * Y.mul);
+    return std::min(1.f, Y.pan.LimitAt(key) * Y.mul);
   }
   void initVoice(Voice& x, int key, int u, int U, float from) {
     std::memset(&x, 0, sizeof x);
@@ -1154,7 +1146,7 @@ struct Harm {
   // fading under the other
   void revoice() {
     const int U = effU(), was = lastU;
-    const bool c = p.pan.mode == 2;
+    const bool c = p.pan.mode == multivoicer::PanMode::kChoir;
     if (U == was && c == choir) return;
     choir = c;
     lastU = U;
@@ -1209,12 +1201,10 @@ struct Harm {
   //      chord is judged when a key lands and again 60 ms after the hand stops,
   //      and lifting fingers never detunes what is left: only a new key, or a
   //      new triad, changes the tuning.
-  static float cents(int above, int third) {
-    return above == third ? (third == 4 ? -13.6863f : 15.6413f)
-           : above == 7   ? 1.9550f
-                          : 0.f;
-  }  // 5/4, 6/5, 3/2
-  static int over(int key, int root) { return ((key - root) % 12 + 12) % 12; }
+  // the pitch class of a key above a root
+  static int over(int key, int root) {
+    return multivoicer::PitchClass(key - root);
+  }
   static bool triad(const Layer& Y, int& root, int& third) {
     int lo = 999;
     for (auto& x : Y.v)
@@ -1232,7 +1222,10 @@ struct Harm {
     for (auto& x : Y.v)
       if (x.on && x.down && !x.orphan && !x.fixed) {
         x.jl = lock;
-        x.jt = lock ? cents(over(x.key, Y.jr), Y.jm) : 0;
+        x.jt =
+            lock ? multivoicer::CentsFromEqual(
+                       over(x.key, Y.jr), static_cast<multivoicer::Third>(Y.jm))
+                 : 0;
         if (x.asg == n && !x.reused) {
           x.jc = x.jt;
           x.jk = lock;
@@ -1410,7 +1403,7 @@ struct Harm {
         x.walk = (int)x.wpos;
       }
     }
-    if (U == 3 && Y.pan.mode == 2) scatter(Y, grpN);
+    if (U == 3 && Y.pan.mode == multivoicer::PanMode::kChoir) scatter(Y, grpN);
     return grpN;
   }
   // choir: three singers per note, anywhere inside the space its pitch allows,
@@ -1491,8 +1484,7 @@ struct Harm {
     if (p.maxSlide != 2) return M[std::clamp(p.maxSlide, 0, 5)];
     const int d = x.from < x.key ? -1 : 1;
     for (int i = 1; i < 12; i++)
-      if (p.scaleMask >> ((((x.key + d * i) % 12) + 12) % 12) & 1)
-        return (float)i;
+      if (multivoicer::IsInScale(p.scaleMask, x.key + d * i)) return (float)i;
     return 12;
   }
   void limit(Layer& Y) {
@@ -1967,20 +1959,19 @@ struct Harm {
   //      before it can be trusted, and fades in). The line is pulled to the
   //      target; the wobble is scaled on its own. A note in hand is let go only
   //      when the next is nearer by 'hold'
-  static int steps(int semis) {
-    static const int M[12] = {0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6};
-    const int a = std::abs(semis), d = a / 12 * 7 + M[a % 12];
-    return semis < 0 ? -d : d;
-  }
   int nearest(int mask, float st, int cur, bool triadToo, float& at) const {
     float b = 99;
     int bq = (int)std::lround(st);
     at = st;
     for (int o = (int)st - 6; o <= (int)st + 7; o++) {
       const int a = leadRoot < 0 || !triadToo ? -1 : over(o, leadRoot);
-      if ((mask >> ((o % 12 + 12) % 12) & 1) || a == 0 || a == 7 ||
+      if (multivoicer::IsInScale(mask, o) || a == 0 || a == 7 ||
           (a > 0 && a == leadThird)) {
-        const float w = o + (a < 0 ? 0 : cents(a, leadThird) * 0.01f),
+        const float w = o + (a < 0 ? 0
+                                   : multivoicer::CentsFromEqual(
+                                         a, static_cast<multivoicer::Third>(
+                                                leadThird)) *
+                                         0.01f),
                     d = std::fabs(w - st) - (o == cur ? p.hold : 0);
         if (d < b) {
           b = d;
@@ -1991,8 +1982,8 @@ struct Harm {
     }
     return bq;
   }
-  bool in(int o) const { return p.scaleMask >> ((o % 12 + 12) % 12) & 1; }
-  bool seven() const { return std::bitset<12>(p.scaleMask).count() == 7; }
+  bool in(int o) const { return multivoicer::IsInScale(p.scaleMask, o); }
+  bool seven() const { return multivoicer::NumNotes(p.scaleMask) == 7; }
   int ivTarget(int i) const {
     const int s = p.iv[i].semis,
               at = p.quantize && p.tuneLead
@@ -2003,7 +1994,7 @@ struct Harm {
     const int d = s < 0 ? -1 : 1;
     if (seven()) {
       int o = at;
-      for (int k = std::abs(steps(s)); k > 0; k--) do
+      for (int k = std::abs(multivoicer::GenericSteps(s)); k > 0; k--) do
           o += d;
         while (!in(o));
       return o;
@@ -2114,9 +2105,14 @@ struct Harm {
         const int o = ivTarget(i);
         const bool in3 = inTriad(o);
         for (int j = i; j < 18; j += 6) iv[j].jl = in3;
-        const float to = keep(
-            o + ref + (in3 ? cents(over(o, leadRoot), leadThird) * 0.01f : 0) +
-            p.follow * 0.48f * std::tanh(vib / 0.48f));
+        const float to =
+            keep(o + ref +
+                 (in3 ? multivoicer::CentsFromEqual(
+                            over(o, leadRoot),
+                            static_cast<multivoicer::Third>(leadThird)) *
+                            0.01f
+                      : 0) +
+                 p.follow * 0.48f * std::tanh(vib / 0.48f));
         ivAt[i] = fresh || !iv[i].on ? to : ivAt[i] + kq * (to - ivAt[i]);
         ivD[i] = ivAt[i] - leadOut;
       }

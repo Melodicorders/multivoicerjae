@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "DistrhoPlugin.hpp"
+#include "music/scale.h"
 START_NAMESPACE_DISTRHO
 // The order is part of the saved format: hosts store automation by index.
 // Append only. Retired parameters stay in place, hidden: kFrozen, both tones
@@ -273,22 +274,6 @@ static constexpr bool remembered(int i) {
 #undef LATE
 #undef IV
 #undef STRIP
-// ---- scales. mask: bit k = k semitones above the tonic. sig: how many sharps
-// its signature has when the tonic is C. low: where its notes begin on the line
-// of fifths, seen from the tonic
-struct Scale {
-  const char* name;
-  int mask, sig, low;
-};
-static constexpr int kNumScales = 14, kCustom = 13;
-static const Scale scales[kNumScales] = {
-    {"Chromatic", 0xFFF, 0, -5},        {"Major", 0xAB5, 0, -5},
-    {"Minor", 0x5AD, -3, -5},           {"Harmonic minor", 0x9AD, -3, -5},
-    {"Melodic minor", 0xAAD, -3, -5},   {"Dorian", 0x6AD, -2, -5},
-    {"Phrygian", 0x5AB, -4, -5},        {"Lydian", 0xAD5, 1, -5},
-    {"Mixolydian", 0x6B5, -1, -5},      {"Locrian", 0x56B, -5, -6},
-    {"Major pentatonic", 0x295, 0, -5}, {"Minor pentatonic", 0x4A9, -3, -5},
-    {"Blues", 0x4E9, -3, -6},           {"Custom", 0, 0, -5}};
 // Three neighbouring keys, by default the lowest of a piano, too low to sing,
 // are commands. Being notes, they are recorded with the performance, to the
 // sample, and so survive an export. First (A0): catch. Second: let go. Third
