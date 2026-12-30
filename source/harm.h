@@ -15,9 +15,11 @@
 #include "dsp/effects_strip.h"
 #include "dsp/reverb.h"
 #include "engine/audio_history.h"
+#include "engine/grain_player.h"
 #include "engine/period_tracker.h"
 #include "engine/pitch_detector.h"
 #include "engine/random.h"
+#include "engine/vowel.h"
 #include "music/interval.h"
 #include "music/just_intonation.h"
 #include "music/pan_shape.h"
@@ -77,21 +79,7 @@ struct Harm {
   using PeriodTracker = multivoicer::PeriodTracker;
   static constexpr float MEMORY = 0.5f;  // s: a chord let go this recently is
                                          // still where the next one slides from
-  static constexpr int MAXV = 48, MAXG = 20, WT = 2048, SL = 1 << 17, NSL = 8,
-                       FM = 720;
-  struct Grain {
-    double c;
-    float L, g, phi;
-    double src;
-    int slot;
-    bool on;
-  };  // c: output time of centre, src: source position of centre
-  struct Slot {
-    float buf[SL];
-    float at[FM], T[FM], g[FM], dev[FM];
-    int n, len;
-  };  // a caught vowel: its samples, and per period its place, length, gain and
-      // pitch offset
+  static constexpr int MAXV = 48, NSL = 8;
   struct Voice {
     bool on, down, reused, fixed;
     int grp, uni, U, sign, key, slot, walk, dir;
@@ -102,7 +90,7 @@ struct Harm {
     float jt, jc, jk, off;
     bool jl;
     int8_t ev;
-    Grain g[MAXG];
+    multivoicer::GrainPlayer grains;
   };  // j*: just intonation, cents: target, current, how far locked, locked.
       // off: semitones that keep a fading pad where it was when the next catch
       // changed the bend all pad voices share. ev: in the pad, 1 to 6 for the
@@ -131,12 +119,12 @@ struct Harm {
   enum { Off, Armed, Catching, Ringing };
   float fs;
   Params p;
-  float win[WT + 2];
+  multivoicer::GrainWindow window;
   int64_t n;
   multivoicer::PitchDetector pitch;
   multivoicer::PeriodTracker periods;
   Layer live_, pad_;
-  Slot sl[NSL];
+  multivoicer::Vowel sl[NSL];
   multivoicer::Random rng{12345},
       rng2{54321}; /* rng2: for copies of automatic voices, so that neither
                          the others nor a ringing pad hear the count change */
@@ -250,8 +238,6 @@ struct Harm {
     std::memset(sl, 0, sizeof sl);
     std::memset((void*)&ld, 0, sizeof ld);
     std::memset((void*)iv, 0, sizeof iv);
-    for (int i = 0; i < WT + 2; i++)
-      win[i] = 0.5f * (1 + std::cos(M_PI * std::min(i, WT) / (double)WT));
     n = 0;
     pitch.Prepare(fs, history.coarse_step());
     periods.Prepare(fs);
@@ -418,7 +404,8 @@ struct Harm {
   //      a pause, it takes the vowel just finished (within 0.3 s); otherwise it
   //      waits for the next one.
   int64_t span() const {
-    return (int64_t)std::min(p.padLenMs * 0.001f * fs, 0.85f * SL);
+    return (int64_t)std::min(p.padLenMs * 0.001f * fs,
+                             0.85f * multivoicer::Vowel::kMaxSamples);
   }
   void setSustain(bool on) {
     if (on == sustain) return;
@@ -484,7 +471,7 @@ struct Harm {
         x = q;
         x.down = true;
         x.rel = 0;
-        for (auto& g : x.g) g.on = false;
+        x.grains.Clear();
         x.env = 0;
         x.orphan = 0;
         x.relMul = 1;
@@ -528,7 +515,8 @@ struct Harm {
                    (0.25f + 0.25f * rng.Next()) * fs /
                        (440 * std::exp2((x.key - 69) / 12.f));
         }
-        x.wpos = std::clamp(x.spot * (sl[s].n - 1), 0.f, (float)(sl[s].n - 1));
+        x.wpos = std::clamp(x.spot * (sl[s].num_periods - 1), 0.f,
+                            (float)(sl[s].num_periods - 1));
         x.walk = (int)x.wpos;
       }
   }
@@ -602,7 +590,7 @@ struct Harm {
           continue;
         }
         int64_t j = i;
-        while (ok(j) && i - j < FM - 1) j--;
+        while (ok(j) && i - j < multivoicer::Vowel::kMaxPeriods - 1) j--;
         const int64_t d = periods.period(i).sample - periods.period(j).sample;
         if (d > bs) {
           bs = d;
@@ -624,36 +612,38 @@ struct Harm {
       bl++;
     }
     const int s = freeSlot();
-    Slot& S = sl[s];
+    multivoicer::Vowel& S = sl[s];
     const int64_t base = periods.period(bl).sample -
                          (int64_t)(1.8f * periods.period(bl).length) - 8,
                   end = periods.period(bh).sample +
                         (int64_t)(1.8f * periods.period(bh).length) + 8;
-    S.len = (int)std::min<int64_t>(end - base, SL);
+    S.num_samples =
+        (int)std::min<int64_t>(end - base, multivoicer::Vowel::kMaxSamples);
     float tot = 0;
     int c = 0;
-    float tmp[FM];
-    for (int64_t k = bl; k <= bh && c < FM; k++) {
+    float tmp[multivoicer::Vowel::kMaxPeriods];
+    for (int64_t k = bl; k <= bh && c < multivoicer::Vowel::kMaxPeriods; k++) {
       const PeriodTracker::Period& m = periods.period(k);
       const float at = (float)(m.place - base);
-      if (at + 1.8f * m.length + 4 > S.len) break;
-      S.at[c] = at;
-      S.T[c] = m.length;
-      S.g[c] = m.rms;
+      if (at + 1.8f * m.length + 4 > S.num_samples) break;
+      S.place[c] = at;
+      S.length[c] = m.length;
+      S.gain[c] = m.rms;
       tot += m.rms;
       tmp[c] = m.length;
       c++;
     }
     if (c < 4) return -1;
-    S.n = c;
+    S.num_periods = c;
     std::nth_element(tmp, tmp + c / 2, tmp + c);
     const float med = tmp[c / 2],
                 tgt = std::max(tot / c, 0.35f * pitch.level());
     for (int k = 0; k < c; k++) {
-      S.g[k] = tgt / std::max(S.g[k], 1e-6f);
-      S.dev[k] = std::clamp(std::log2(med / S.T[k]), -0.06f, 0.06f);
+      S.gain[k] = tgt / std::max(S.gain[k], 1e-6f);
+      S.pitch_offset[k] =
+          std::clamp(std::log2(med / S.length[k]), -0.06f, 0.06f);
     }
-    for (int k = 0; k < S.len; k++) S.buf[k] = history.At(base + k);
+    for (int k = 0; k < S.num_samples; k++) S.samples[k] = history.At(base + k);
     return s;
   }
   int freeSlot() {
@@ -662,9 +652,8 @@ struct Harm {
       if (x.on) {
         if (x.slot >= 0)
           e[x.slot] = std::max(e[x.slot], 0.001f + x.env + (x.down ? 1 : 0));
-        for (auto& g : x.g)
-          if (g.on && g.slot >= 0)
-            e[g.slot] = std::max(e[g.slot], 0.001f + x.env);
+        for (int i = 0; i < NSL; i++)
+          if (x.grains.IsPlaying(sl[i])) e[i] = std::max(e[i], 0.001f + x.env);
       }
     if (curSlot >= 0) e[curSlot] += 1;
     int b = 0;
@@ -709,33 +698,36 @@ struct Harm {
       int jl, fixed;
       float fix;
     } v[MAXV];
-    float at[FM], T[FM], g[FM], dev[FM];
+    float at[multivoicer::Vowel::kMaxPeriods],
+        T[multivoicer::Vowel::kMaxPeriods], g[multivoicer::Vowel::kMaxPeriods],
+        dev[multivoicer::Vowel::kMaxPeriods];
     int16_t pcm[CAP];
   };
   bool save(Shot& s) const {
     if (!sustain || (state != Ringing && state != Catching) || curSlot < 0)
       return false;
-    const Slot& S = sl[curSlot];
-    if (S.n < 4) return false;
+    const multivoicer::Vowel& S = sl[curSlot];
+    if (S.num_periods < 4) return false;
     int d = std::max(1, (int)std::ceil(fs / 48000 - 0.01f));
-    while (S.len / d > CAP) d++;
+    while (S.num_samples / d > CAP) d++;
     s.fs = fs / d;
-    s.len = S.len / d;
-    s.n = S.n;
+    s.len = S.num_samples / d;
+    s.n = S.num_periods;
     float mx = 1e-6f;
-    for (int i = 0; i < S.len; i++) mx = std::max(mx, std::fabs(S.buf[i]));
+    for (int i = 0; i < S.num_samples; i++)
+      mx = std::max(mx, std::fabs(S.samples[i]));
     s.scale = mx / 32767;
     for (int i = 0; i < s.len; i++) {
       float a = 0;
-      for (int k = 0; k < d; k++) a += S.buf[i * d + k];
+      for (int k = 0; k < d; k++) a += S.samples[i * d + k];
       s.pcm[i] = (int16_t)std::lround(
           std::clamp(a / (d * s.scale), -32767.f, 32767.f));
     }
-    for (int k = 0; k < S.n; k++) {
-      s.at[k] = S.at[k] / d;
-      s.T[k] = S.T[k] / d;
-      s.g[k] = S.g[k];
-      s.dev[k] = S.dev[k];
+    for (int k = 0; k < S.num_periods; k++) {
+      s.at[k] = S.place[k] / d;
+      s.T[k] = S.length[k] / d;
+      s.g[k] = S.gain[k];
+      s.dev[k] = S.pitch_offset[k];
     }
     s.fx = caught;
     s.jr = pad_.jr;
@@ -767,24 +759,24 @@ struct Harm {
     padOpenAt = pressAt = chordAt = -1;
     curSlot = -1;
     const int c = freeSlot();
-    Slot& S = sl[c];
+    multivoicer::Vowel& S = sl[c];
     const float r = fs / s.fs;
-    S.len = std::min((int)(s.len * r), SL);
-    S.n = s.n;
+    S.num_samples = std::min((int)(s.len * r), multivoicer::Vowel::kMaxSamples);
+    S.num_periods = s.n;
     if (std::fabs(r - 1) < 1e-4f)
-      for (int i = 0; i < S.len; i++) S.buf[i] = s.pcm[i] * s.scale;
+      for (int i = 0; i < S.num_samples; i++) S.samples[i] = s.pcm[i] * s.scale;
     else
-      for (int i = 0; i < S.len; i++) {
+      for (int i = 0; i < S.num_samples; i++) {
         const double q = i / (double)r;
         const int k = std::min((int)q, s.len - 2);
         const float f = (float)(q - k);
-        S.buf[i] = (s.pcm[k] + f * (s.pcm[k + 1] - s.pcm[k])) * s.scale;
+        S.samples[i] = (s.pcm[k] + f * (s.pcm[k + 1] - s.pcm[k])) * s.scale;
       }
     for (int k = 0; k < s.n; k++) {
-      S.at[k] = std::min(s.at[k] * r, (float)(S.len - 1));
-      S.T[k] = s.T[k] * r;
-      S.g[k] = s.g[k];
-      S.dev[k] = s.dev[k];
+      S.place[k] = std::min(s.at[k] * r, (float)(S.num_samples - 1));
+      S.length[k] = s.T[k] * r;
+      S.gain[k] = s.g[k];
+      S.pitch_offset[k] = s.dev[k];
     }
     curSlot = c;
     take(s.fx);
@@ -832,7 +824,7 @@ struct Harm {
         x.asg = n - (int64_t)fs;
         x.child = -1000000;
         x.slot = c;
-        x.wpos = x.spot * (S.n - 1);
+        x.wpos = x.spot * (S.num_periods - 1);
         x.walk = (int)x.wpos;
         if (q.fixed) {
           autos++;
@@ -866,7 +858,7 @@ struct Harm {
     return std::min(1.f, Y.pan.LimitAt(key) * Y.mul);
   }
   void initVoice(Voice& x, int key, int u, int U, float from) {
-    std::memset(&x, 0, sizeof x);
+    x = Voice();
     x.on = x.down = true;
     x.key = key;
     x.tgt = key;
@@ -1092,7 +1084,7 @@ struct Harm {
               if (!x.down && x.rel > 0 && x.relMul < 2 && x.grp == bg) {
                 if (!x.on) {
                   x.env = 0;
-                  for (auto& g : x.g) g.on = false;
+                  x.grains.Clear();
                   x.next = n + 4;
                 }
                 x.on = x.down = true;
@@ -1161,7 +1153,7 @@ struct Harm {
       x.child = -1000000;
       if (&Y == &pad_ && curSlot >= 0) {
         x.slot = curSlot;
-        x.wpos = x.spot * (sl[curSlot].n - 1);
+        x.wpos = x.spot * (sl[curSlot].num_periods - 1);
         x.walk = (int)x.wpos;
       }
     }
@@ -1345,11 +1337,6 @@ struct Harm {
   }
   // ---- grains. Each voice re-spaces single periods of the source at its own
   // pitch; the source is the singer now, or a caught vowel
-  static Grain* room(Voice& x) {
-    for (auto& q : x.g)
-      if (!q.on) return &q;
-    return nullptr;
-  }
   void advance(Voice& x, float Tout) {
     x.next += Tout;
     if (x.next < n - Tout * 4) x.next = n;
@@ -1371,37 +1358,32 @@ struct Harm {
     const float Ts = m.length, Tout = m.voiced ? fs / std::exp2(lt) : Ts;
     const float gg =
         m.voiced ? std::sqrt(std::min(Tout / Ts, 2.5f)) : (lead ? 1.f : 0.f);
-    if (Grain* g = room(x))
-      *g = {(double)x.next + Ts, Ts, gg, phi, m.place, -1, true};
+    x.grains.Add({(double)x.next + Ts, Ts, gg, phi, m.place, nullptr});
     advance(x, Tout);
   }
   // the pad scans its vowel back and forth. Motion sets how much of it, how
   // fast, and how much of its own wobble survives; at 0 it stands still on one
   // period
   void emitPad(Voice& x, float lt, float phi, float follow) {
-    const Slot& S = sl[x.slot];
-    const float m = p.padMotion, lo = (1 - m) * x.spot * (S.n - 1),
-                hi = lo + m * (S.n - 1);
-    lt += follow * m * (S.dev[x.walk] * (1 - x.jk) + padWob * x.jk);
+    const multivoicer::Vowel& S = sl[x.slot];
+    const float m = p.padMotion, lo = (1 - m) * x.spot * (S.num_periods - 1),
+                hi = lo + m * (S.num_periods - 1);
+    lt += follow * m * (S.pitch_offset[x.walk] * (1 - x.jk) + padWob * x.jk);
     const float Tout = fs / std::exp2(lt);
     if (hi - lo > 1) {
       if (rng.Next() > 0.985f) x.dir = -x.dir;
       if (x.wpos <= lo) x.dir = 1;
       if (x.wpos >= hi) x.dir = -1;
-      x.wpos += x.dir * (0.25f + 0.5f * m) * std::min(1.f, Tout / S.T[x.walk]);
+      x.wpos +=
+          x.dir * (0.25f + 0.5f * m) * std::min(1.f, Tout / S.length[x.walk]);
     } else
       x.wpos += std::clamp(lo - x.wpos, -0.5f, 0.5f);
-    x.wpos = std::clamp(x.wpos, 0.f, (float)(S.n - 1));
-    x.walk = std::clamp((int)std::lround(x.wpos), 0, S.n - 1);
-    const float Ts = S.T[x.walk];
-    if (Grain* g = room(x))
-      *g = {(double)x.next + Ts,
-            Ts,
-            std::sqrt(std::min(Tout / Ts, 2.5f)) * 0.95f * S.g[x.walk],
-            phi,
-            S.at[x.walk],
-            x.slot,
-            true};
+    x.wpos = std::clamp(x.wpos, 0.f, (float)(S.num_periods - 1));
+    x.walk = std::clamp((int)std::lround(x.wpos), 0, S.num_periods - 1);
+    const float Ts = S.length[x.walk];
+    x.grains.Add({(double)x.next + Ts, Ts,
+                  std::sqrt(std::min(Tout / Ts, 2.5f)) * 0.95f * S.gain[x.walk],
+                  phi, S.place[x.walk], &S});
     advance(x, Tout);
   }
   // Unlocked pad voices each carry the wobble of the period they happen to be
@@ -1410,12 +1392,13 @@ struct Harm {
   // vowel back and forth
   void sharedWobble() {
     if (curSlot < 0) return;
-    const Slot& S = sl[curSlot];
-    if (S.n < 2) return;
-    const float m = p.padMotion, lo = (1 - m) * 0.5f * (S.n - 1),
-                hi = lo + m * (S.n - 1);
-    padAt += padDir * (0.25f + 0.5f * m) * 16 /
-             std::max(S.T[std::clamp((int)padAt, 0, S.n - 1)], 1.f);
+    const multivoicer::Vowel& S = sl[curSlot];
+    if (S.num_periods < 2) return;
+    const float m = p.padMotion, lo = (1 - m) * 0.5f * (S.num_periods - 1),
+                hi = lo + m * (S.num_periods - 1);
+    padAt +=
+        padDir * (0.25f + 0.5f * m) * 16 /
+        std::max(S.length[std::clamp((int)padAt, 0, S.num_periods - 1)], 1.f);
     if (padAt >= hi) {
       padAt = hi;
       padDir = -1;
@@ -1424,50 +1407,12 @@ struct Harm {
       padAt = lo;
       padDir = 1;
     }
-    const int k = std::clamp((int)padAt, 0, S.n - 2);
+    const int k = std::clamp((int)padAt, 0, S.num_periods - 2);
     const float w = std::clamp(padAt - k, 0.f, 1.f);
-    padWob += kj * (S.dev[k] + w * (S.dev[k + 1] - S.dev[k]) - padWob);
+    padWob += kj * (S.pitch_offset[k] +
+                    w * (S.pitch_offset[k + 1] - S.pitch_offset[k]) - padWob);
   }
-  float sum(Voice& x) {
-    float s = 0;
-    for (auto& g : x.g)
-      if (g.on) {
-        float d = (float)(n - g.c);
-        if (d >= g.L) {
-          g.on = false;
-          continue;
-        }
-        if (d <= -g.L) continue;
-        float w = std::fabs(d) / g.L * WT;
-        int wi = (int)w;
-        float W = win[wi] + (w - wi) * (win[wi + 1] - win[wi]);
-        double sp = g.src + d * g.phi;
-        int64_t si = (int64_t)std::floor(sp);
-        float f = (float)(sp - si);
-        float a, b, c, e;
-        if (g.slot < 0) {
-          a = history.At(si - 1);
-          b = history.At(si);
-          c = history.At(si + 1);
-          e = history.At(si + 2);
-        } else {
-          const Slot& S = sl[g.slot];
-          int q = (int)si;
-          if (q < 1 || q > S.len - 3) continue;
-          a = S.buf[q - 1];
-          b = S.buf[q];
-          c = S.buf[q + 1];
-          e = S.buf[q + 2];
-        }
-        float y =
-            b +
-            0.5f * f *
-                (c - a +
-                 f * (2 * a - 5 * b + 4 * c - e + f * (3 * (b - c) + e - a)));
-        s += g.g * W * y;
-      }
-    return s;
-  }
+  float sum(Voice& x) { return x.grains.Play(n, history, window); }
   static float safe(float x) {
     const float a = std::fabs(x);
     if (a <= 0.7f) return x;

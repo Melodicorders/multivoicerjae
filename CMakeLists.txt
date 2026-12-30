@@ -53,6 +53,7 @@ dpf_add_plugin(Multivoicer
             source/dsp/gate.cc
             source/dsp/reverb.cc
             source/engine/audio_history.cc
+            source/engine/grain_player.cc
             source/engine/period_tracker.cc
             source/engine/pitch_detector.cc
   FILES_UI source/UI.cpp)

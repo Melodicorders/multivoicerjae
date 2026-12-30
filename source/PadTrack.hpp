@@ -246,8 +246,9 @@ struct PadTrack {
             !get(f, 4 * nf) || !get(u, old ? 4 : 12))
           return clear(), false;
         if (!fin(&s.fs, 1, 4e5f) || s.fs < 4000 || !fin(&s.scale, 1, 1) ||
-            a[0] < 16 || a[0] > Harm::CAP || a[1] < 4 || a[1] > Harm::FM ||
-            a[2] < 0 || a[2] > Harm::MAXV || a[3] < -1 || a[3] > 11 ||
+            a[0] < 16 || a[0] > Harm::CAP || a[1] < 4 ||
+            a[1] > multivoicer::Vowel::kMaxPeriods || a[2] < 0 ||
+            a[2] > Harm::MAXV || a[3] < -1 || a[3] > 11 ||
             (a[3] >= 0 && (a[4] < 3 || a[4] > 4)) || !fin(f, nf, 1e5f) ||
             u[0] < 1 || u[0] > 3 || u[1] < 0 || u[1] > 2)
           return clear(), false;
