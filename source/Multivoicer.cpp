@@ -707,7 +707,7 @@ class Multivoicer : public MvPlugin {
     return "Sing, and play the harmony on a MIDI keyboard.";
   }
   const char* getMaker() const override { return "Jae"; }
-  const char* getLicense() const override { return "ISC"; }
+  const char* getLicense() const override { return "GPL-3.0-or-later"; }
   uint32_t getVersion() const override {
     return d_version(MV_MAJOR, MV_MINOR, MV_PATCH);
   }
