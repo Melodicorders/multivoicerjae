@@ -105,6 +105,9 @@ void AddCaughtGrain(const GrainTone& tone, const Vowel& vowel, float motion,
 
 // Lets the pitch wander. To be called every kDriftInterval samples.
 inline constexpr int kDriftInterval = 64;
+
+// A time before all others, for what has not happened yet.
+inline constexpr int64_t kLongAgo = -1000000;
 void UpdateDrift(float sample_rate, Random& random, Voice& voice);
 
 // Moves the envelope by one sample; `attack` and `release` are the shares of

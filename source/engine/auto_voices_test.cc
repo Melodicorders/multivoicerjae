@@ -16,6 +16,7 @@
 #include "engine/pitch_corrector.h"
 #include "engine/pitch_detector.h"
 #include "engine/random.h"
+#include "engine/smoothing.h"
 #include "engine/voice.h"
 #include "engine/voice_group.h"
 #include "music/just_intonation.h"
@@ -85,7 +86,7 @@ class Ensemble {
     detector_.Update(history_);
     periods_.Update(history_, detector_);
     autos.Set(settings);
-    if (history_.end() % PitchCorrector::kUpdateInterval == 0) {
+    if (history_.end() % kUpdateInterval == 0) {
       corrector_.Update(correction, triad, reference, detector_, periods_,
                         history_.end());
       autos.Follow(corrector_, detector_.voiced(), triad, reference,

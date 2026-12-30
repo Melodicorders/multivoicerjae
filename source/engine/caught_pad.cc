@@ -13,6 +13,7 @@
 #include "engine/pad_snapshot.h"
 #include "engine/pressed_keys.h"
 #include "engine/random.h"
+#include "engine/smoothing.h"
 #include "engine/voice.h"
 #include "engine/voice_group.h"
 #include "engine/vowel.h"
@@ -22,8 +23,6 @@
 namespace multivoicer {
 namespace {
 
-constexpr int kUpdateInterval = 16;
-constexpr int64_t kLongAgo = -1000000;
 constexpr int kMinPeriods = 4;
 constexpr int kNumEvenGroups = 6;
 
@@ -66,7 +65,7 @@ CaughtPad::CaughtPad(LayerSource source, const VoiceGroup* chord,
 void CaughtPad::Prepare(float sample_rate, const PanShape& pan,
                         const LayerSound& sound) {
   sample_rate_ = sample_rate;
-  wobble_step_ = 1 - std::exp(-kUpdateInterval / (0.02f * sample_rate));
+  wobble_step_ = SmoothingStep(0.02f, kUpdateInterval, sample_rate);
   layer_.Prepare(sample_rate, pan);
   std::memset(vowels_, 0, sizeof(vowels_));
 

@@ -10,17 +10,14 @@
 #include "engine/copy_leveler.h"
 #include "engine/in_order.h"
 #include "engine/layer_sound.h"
+#include "engine/smoothing.h"
 #include "engine/voice.h"
 #include "engine/voice_group.h"
 #include "engine/vowel.h"
 #include "music/pan_shape.h"
 
 namespace multivoicer {
-namespace {
-
-constexpr int kUpdateInterval = 16;
-
-}  // namespace
+namespace {}  // namespace
 
 Layer::Layer(const LayerSource& source)
     : source_(source), group_(source.vowels != nullptr, source.group_source) {}

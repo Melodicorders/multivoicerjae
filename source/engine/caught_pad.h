@@ -72,7 +72,7 @@ class CaughtPad {
 
   // Goes on by one sample. Returns whether sound() has changed.
   bool Update(const LayerSound& sound);
-  // Moves the wobble on. To be called every 16 samples.
+  // Moves the wobble on. To be called every kUpdateInterval samples.
   void UpdateWobble();
 
   // Returns false if there is no pad to store.

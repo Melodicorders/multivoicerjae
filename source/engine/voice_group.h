@@ -99,7 +99,8 @@ class VoiceGroup {
   void Update(bool has_ended, const PlayingRules& rules, int64_t now);
 
   // Moves a voice to its place in the stereo field, and its tuning and glide
-  // towards what they are to be. To be called every 16 samples.
+  // towards what they are to be. To be called every
+  // kUpdateInterval samples.
   void UpdateVoice(const PlayingRules& rules, int64_t now, Voice& voice) const;
 
  private:

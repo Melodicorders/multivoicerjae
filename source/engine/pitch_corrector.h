@@ -33,14 +33,12 @@ struct CorrectionSettings {
 // Pitches are in MIDI notes with 69 at 440 Hz, notes count from the reference.
 class PitchCorrector {
  public:
-  // Update() is called this often, in samples.
-  static constexpr int kUpdateInterval = 16;
-
   // Sets the sample rate and starts anew.
   void Prepare(float sample_rate);
 
   // Follows the singer. `reference`: how many semitones the reference pitch
-  // lies above 440 Hz. `now` is the time in samples.
+  // lies above 440 Hz. `now` is the time in samples. To be called every
+  // kUpdateInterval samples.
   void Update(const CorrectionSettings& settings, const Triad& triad,
               float reference, const PitchDetector& detector,
               const PeriodTracker& periods, int64_t now);

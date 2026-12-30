@@ -16,6 +16,7 @@
 #include "engine/pad_snapshot.h"
 #include "engine/pitch_corrector.h"
 #include "engine/pressed_keys.h"
+#include "engine/smoothing.h"
 #include "engine/voice.h"
 #include "engine/voice_group.h"
 #include "music/just_intonation.h"
@@ -24,7 +25,6 @@
 namespace multivoicer {
 namespace {
 
-constexpr int kUpdateInterval = PitchCorrector::kUpdateInterval;
 constexpr int kTriadInterval = 64;
 
 bool IsKey(int key) { return key >= 0 && key < PressedKeys::kNumKeys; }
@@ -206,7 +206,7 @@ CorrectionSettings Engine::FindCorrectionSettings() const {
 
 float Engine::EnvelopeStep(float milliseconds) const {
   if (milliseconds <= 0) return 1;
-  return 1 - std::exp(-1 / (milliseconds * 0.001f * sample_rate_));
+  return SmoothingStep(milliseconds * 0.001f, 1, sample_rate_);
 }
 
 void Engine::UpdatePadSettings() {

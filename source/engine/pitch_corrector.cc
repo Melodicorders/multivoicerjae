@@ -9,6 +9,7 @@
 
 #include "engine/period_tracker.h"
 #include "engine/pitch_detector.h"
+#include "engine/smoothing.h"
 #include "music/just_intonation.h"
 #include "music/nearest_note.h"
 
@@ -34,9 +35,8 @@ void PitchCorrector::Update(const CorrectionSettings& settings,
   was_silent_ = !is_singing_;
   const float sung = 69 + 12 * (std::log2(sample_rate_ / detector.period()) -
                                 std::log2(440.f));
-  const float step =
-      1 - std::exp(-kUpdateInterval /
-                   (std::max(settings.speed_ms, 1.f) * 0.001f * sample_rate_));
+  const float step = SmoothingStep(std::max(settings.speed_ms, 1.f) * 0.001f,
+                                   kUpdateInterval, sample_rate_);
   if (detector.voiced()) {
     FollowVowel(settings, triad, reference, sung, step, now);
     is_singing_ = true;
