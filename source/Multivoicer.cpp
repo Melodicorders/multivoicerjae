@@ -304,13 +304,8 @@ class Multivoicer : public MvPlugin {
     if (ago < (int64_t)(.25f * h->sample_rate()))
       return true; /* nobody goes from the mouse to a controller so fast, and a
                       fast mouse may have said more than the log holds */
-    const float e = 1e-4f * (kParameters[k].highest - kParameters[k].lowest);
-    for (int i = 0;
-         i < std::min<int>(LOG, (int)mail[k].n.load(std::memory_order_acquire));
-         i++)
-      if (std::fabs(x - mail[k].log[i].load(std::memory_order_relaxed)) <= e)
-        return true;
-    return false;
+    return bridge.turns.Remembers(
+        k, x, 1e-4f * (kParameters[k].highest - kParameters[k].lowest));
   }
   // Once a block, before anything is applied. Returns whether a setting may
   // have moved. If a save holds the memory all of it waits for the next block,
@@ -324,18 +319,18 @@ class Multivoicer : public MvPlugin {
     if (reload) {
       reload = open = false;
       for (int k = 0; k < kNumParameters; k++) {
-        got[k] = mail[k].n.load(std::memory_order_acquire);
+        got[k] = bridge.turns.Count(k);
         waits[k] = false;
       }
       moved = true;
     }
-    if (forgetSong.exchange(false, std::memory_order_acq_rel)) {
+    if (bridge.forget_song.exchange(false, std::memory_order_acq_rel)) {
       open = false;
       song->Clear();
       for (int k = 0; k < kNumParameters; k++)
         if (IsRemembered(k)) {
-          got[k] = mail[k].n.load(std::memory_order_acquire);
-          sent[k] = known[k] = mail[k].x.load(std::memory_order_relaxed);
+          got[k] = bridge.turns.Count(k);
+          sent[k] = known[k] = bridge.turns.Latest(k);
           sentAt[k] = n;
           v[k].store(sent[k], std::memory_order_relaxed);
           waits[k] = false;
@@ -351,10 +346,9 @@ class Multivoicer : public MvPlugin {
       if (!song->IsActive()) {
         float b[kNumParameters];
         for (int k = 0; k < kNumParameters; k++) {
-          if (const uint32_t c = mail[k].n.load(std::memory_order_acquire);
-              c != got[k]) {
+          if (const uint32_t c = bridge.turns.Count(k); c != got[k]) {
             got[k] = c;
-            sent[k] = mail[k].x.load(std::memory_order_relaxed);
+            sent[k] = bridge.turns.Latest(k);
             sentAt[k] = n;
           }
           known[k] = par(k);
@@ -393,13 +387,12 @@ class Multivoicer : public MvPlugin {
       }
       moved = true;
     };
-    if (const uint32_t a = mails.load(std::memory_order_acquire); a != gotAll) {
+    if (const uint32_t a = bridge.turns.total(); a != gotAll) {
       gotAll = a;
       for (int k = 0; k < kNumParameters; k++)
-        if (const uint32_t c = mail[k].n.load(std::memory_order_acquire);
-            c != got[k]) {
+        if (const uint32_t c = bridge.turns.Count(k); c != got[k]) {
           got[k] = c;
-          sent[k] = mail[k].x.load(std::memory_order_relaxed);
+          sent[k] = bridge.turns.Latest(k);
           sentAt[k] = n;
           turn(k, sent[k]);
         }
@@ -458,17 +451,20 @@ class Multivoicer : public MvPlugin {
     constexpr auto rx = std::memory_order_relaxed;
     if (!mine) return;
     for (int k = 0; k < kNumParameters; k++) {
-      snap.now[k].v.store(is[k], rx);
-      snap.now[k].taken.store(got[k], std::memory_order_release);
+      bridge.snapshot.settings[k].value.store(is[k], rx);
+      bridge.snapshot.settings[k].last_turn.store(got[k],
+                                                  std::memory_order_release);
     }
-    snap.rules.store(rules, std::memory_order_release);
+    bridge.snapshot.is_song_active.store(rules, std::memory_order_release);
     if (h->now() - counted > (int64_t)(.03f * h->sample_rate()) ||
         h->now() < counted) {
       counted = h->now();
-      snap.moves.store(song->NumMoves(), rx);
-      snap.full.store(song->NumChanges() >= song->capacity() - 2, rx);
+      bridge.snapshot.num_moves.store(song->NumMoves(), rx);
+      bridge.snapshot.is_song_full.store(
+          song->NumChanges() >= song->capacity() - 2, rx);
       for (int k = 0; k < kNumParameters; k++)
-        snap.now[k].marked.store(song->NumChanges(k) > 0, rx);
+        bridge.snapshot.settings[k].has_changes.store(song->NumChanges(k) > 0,
+                                                      rx);
     }
   }
   void load(const char* value) {
@@ -488,7 +484,7 @@ class Multivoicer : public MvPlugin {
     std::lock_guard<std::mutex> g(song->mutex());
     c->CopyTo(*song);
     reload = true;
-    forgetSong = false;
+    bridge.forget_song = false;
   }
   // turns that wait are saved as if the song had been played from where it
   // stands; the memory itself goes on waiting
@@ -496,18 +492,16 @@ class Multivoicer : public MvPlugin {
     std::unique_ptr<SongMemory> c(new SongMemory(kNumParameters));
     {
       std::lock_guard<std::mutex> g(song->mutex());
-      if (forgetSong.load()) return String("-");
+      if (bridge.forget_song.load()) return String("-");
       song->CopyTo(*c);
       if (!reload)
         for (int k = 0; k < kNumParameters; k++) {
           const bool unseen =
-              IsRemembered(k) &&
-              mail[k].n.load(std::memory_order_acquire) != got[k];
+              IsRemembered(k) && bridge.turns.Count(k) != got[k];
           if (unseen || waits[k]) {
             c->LeaveToHost(k, false);
-            c->Turn(
-                c->IsRecording() ? c->head() : where, k,
-                unseen ? mail[k].x.load(std::memory_order_relaxed) : wait[k]);
+            c->Turn(c->IsRecording() ? c->head() : where, k,
+                    unseen ? bridge.turns.Latest(k) : wait[k]);
           }
         }
     }  // unseen: a host may fall silent at a stop, before a block could tell
@@ -859,7 +853,7 @@ class Multivoicer : public MvPlugin {
     const bool on = s == 0x90 && b > 0, off = s == 0x80 || (s == 0x90 && !b);
     const int cmd = a - base();
     if (on)
-      snap.heard.store(
+      bridge.snapshot.last_key.store(
           a + 128 * (++pressed & 255),
           std::memory_order_relaxed);  // commands go by the key as it arrives,
                                        // before any transpose of ours
@@ -869,7 +863,8 @@ class Multivoicer : public MvPlugin {
       taught = a;
       v[kCatchKey].store((float)std::min<int>(a, 125),
                          std::memory_order_relaxed);
-      snap.learnt.store(std::min<int>(a, 125), std::memory_order_relaxed);
+      bridge.snapshot.learned_key.store(std::min<int>(a, 125),
+                                        std::memory_order_relaxed);
       return;
     }  // the window writes it into the parameter, so that the host hears of it
     if (off && a == taught) {
@@ -989,20 +984,22 @@ class Multivoicer : public MvPlugin {
       if (d || m) apply(false);
       chase();
     }  // the pad of this place comes back under the settings of this place
-    if (const int c = uiCommand.exchange(0, std::memory_order_acquire)) {
+    if (const UiCommand c = bridge.command.exchange(UiCommand::kNone,
+                                                    std::memory_order_acquire);
+        c != UiCommand::kNone) {
       handsOn = h->now() + (int64_t)(0.3f * h->sample_rate());
-      if (c == 1)
+      if (c == UiCommand::kCatch)
         grab(false, Click);
-      else if (c == 2)
+      else if (c == UiCommand::kLetGo)
         letGo(Click);
-      else if (c == 3)
+      else if (c == UiCommand::kUseTransposeKnob)
         byKey = bornKey = false;
-      else if (c == 4)
+      else if (c == UiCommand::kCatchAgain)
         grab(true, Click);
-      else if (c == 5)
+      else if (c == UiCommand::kClearPadTrack)
         wantClear = true;
       else
-        learning = c == 6;
+        learning = c == UiCommand::kLearnCatchKey;
     }
     if (d || m)
       apply(); /* the click before the parameter it also moves, so that it is
@@ -1103,17 +1100,20 @@ class Multivoicer : public MvPlugin {
       file();
       commit();
       if (rolling) lapse();
-      snap.saved.store(track->NumCatches(), std::memory_order_relaxed);
+      bridge.snapshot.num_catches.store(track->NumCatches(),
+                                        std::memory_order_relaxed);
     }
-    snap.recording.store(rolling && hostIsRecording, std::memory_order_relaxed);
+    bridge.snapshot.is_recording.store(rolling && hostIsRecording,
+                                       std::memory_order_relaxed);
     hostTailSamples = fades + h->FindTailSamples();
     constexpr auto rx = std::memory_order_relaxed;
     int c = 0;
-    for (int q = 0; q < 96; q++) {
-      const bool pad = q >= 48;
-      const auto& x = pad ? h->pad().layer().group().begin()[q - 48]
-                          : h->chord().begin()[q];
-      auto& s = snap.v[q];
+    for (int q = 0; q < UiSnapshot::kFirstAutoVoice; q++) {
+      const bool pad = q >= UiSnapshot::kFirstPadVoice;
+      const auto& x =
+          pad ? h->pad().layer().group().begin()[q - UiSnapshot::kFirstPadVoice]
+              : h->chord().begin()[q];
+      auto& s = bridge.snapshot.voices[q];
       const bool wait = pad && x.vowel < 0;
       s.pitch.store(x.pitch + x.just_cents * .01f +
                         (pad && !h->pad().follows_keys()
@@ -1122,50 +1122,60 @@ class Multivoicer : public MvPlugin {
                     rx);
       s.pan.store(x.pan == multivoicer::kNoPan ? 0 : x.pan, rx);
       s.level.store(wait ? 1 : x.envelope * x.level, rx);
-      s.state.store(!x.is_on ? 0 : wait ? 3 : pad ? 2 : 1, rx);
+      s.state.store(!x.is_on ? kVoiceOff
+                    : wait   ? kVoiceOfWaitingPad
+                    : pad    ? kVoiceOfPad
+                             : kVoiceOfChord,
+                    rx);
       if (pad && x.is_on && x.is_held && x.copy == 0) c++;
     }
-    snap.sung.store(h->pitch().voiced()
-                        ? 69 +
-                              12 * std::log2(h->sample_rate() /
-                                             h->pitch().period() / 440.f) -
-                              h->reference()
-                        : 0,
-                    rx);
+    bridge.snapshot.singer_note.store(
+        h->pitch().voiced() ? 69 +
+                                  12 * std::log2(h->sample_rate() /
+                                                 h->pitch().period() / 440.f) -
+                                  h->reference()
+                            : 0,
+        rx);
     for (int i = 0; i < 3 * kNumAutoVoices; i++) {
       const auto& x = h->autos().voice(i % kNumAutoVoices, i / kNumAutoVoices);
-      auto& s = snap.v[96 + i];
+      auto& s = bridge.snapshot.voices[UiSnapshot::kFirstAutoVoice + i];
       s.pitch.store(h->autos().pitch(i % kNumAutoVoices) - h->reference(), rx);
       s.pan.store(x.pan == multivoicer::kNoPan ? 0 : x.pan, rx);
       s.level.store(h->pitch().voiced() ? x.envelope * x.level : 0, rx);
-      s.state.store(x.is_on && h->corrector().is_singing() ? 4 : 0, rx);
+      s.state.store(x.is_on && h->corrector().is_singing() ? kVoiceIsAutomatic
+                                                           : kVoiceOff,
+                    rx);
     }
-    snap.wheel.store(wheel, rx);
-    snap.fixed.store(h->pitch().voiced() && settings.singer.is_corrected
-                         ? 100 * h->corrector().correction()
-                         : 0,
-                     rx);
-    snap.note.store(h->corrector().note(), rx);
-    snap.press.store(h->microphone_effects().compressor_reduction_db(), rx);
-    snap.ess.store(-20 * std::log10(std::max(
-                             h->microphone_effects().de_esser_gain(), 1e-3f)),
-                   rx);
+    bridge.snapshot.wheel.store(wheel, rx);
+    bridge.snapshot.correction_cents.store(
+        h->pitch().voiced() && settings.singer.is_corrected
+            ? 100 * h->corrector().correction()
+            : 0,
+        rx);
+    bridge.snapshot.tuned_note.store(h->corrector().note(), rx);
+    bridge.snapshot.compressor_db.store(
+        h->microphone_effects().compressor_reduction_db(), rx);
+    bridge.snapshot.de_esser_db.store(
+        -20 * std::log10(
+                  std::max(h->microphone_effects().de_esser_gain(), 1e-3f)),
+        rx);
     for (int i = 0; i < 5; i++) {
-      snap.meter[i].store(
+      bridge.snapshot.meters[i].store(
           std::max(h->TakePeak(static_cast<multivoicer::Engine::Part>(i)),
-                   snap.meter[i].load(rx) *
+                   bridge.snapshot.meters[i].load(rx) *
                        std::exp2(-(float)N / (0.12f * h->sample_rate()))),
           rx);
     }
-    snap.learning.store(learning, rx);
-    snap.sustained.store(c, rx);
-    snap.engaged.store(h->pad().is_on(), rx);
-    snap.padState.store(static_cast<int>(h->pad().state()), rx);
-    snap.offset.store(offset(), rx);
-    snap.choosing.store(choosing, rx);
-    snap.root.store(h->singer_triad().root, rx);
-    snap.third.store(static_cast<int>(h->singer_triad().third), rx);
-    snap.seq.fetch_add(1, rx);
+    bridge.snapshot.is_learning.store(learning, rx);
+    bridge.snapshot.num_pad_notes.store(c, rx);
+    bridge.snapshot.is_pad_on.store(h->pad().is_on(), rx);
+    bridge.snapshot.pad_state.store(static_cast<int>(h->pad().state()), rx);
+    bridge.snapshot.transpose.store(offset(), rx);
+    bridge.snapshot.is_choosing_transpose.store(choosing, rx);
+    bridge.snapshot.triad_root.store(h->singer_triad().root, rx);
+    bridge.snapshot.triad_third.store(static_cast<int>(h->singer_triad().third),
+                                      rx);
+    bridge.snapshot.num_blocks.fetch_add(1, rx);
   }
 };
 Plugin* createPlugin() { return new Multivoicer(); }

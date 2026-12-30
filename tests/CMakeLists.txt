@@ -89,6 +89,7 @@ add_executable(unit_tests
   ${source}/music/scale_test.cc
   ${source}/plugin/parameters_test.cc
   ${source}/plugin/presets_test.cc
+  ${source}/plugin/ui_bridge_test.cc
   ${source}/song/pad_track_file_test.cc
   ${source}/song/pad_track_test.cc
   ${source}/song/song_memory_file_test.cc

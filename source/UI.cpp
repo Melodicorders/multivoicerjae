@@ -190,7 +190,7 @@ class MvUI : public UI {
     int n = 0, at = 0;
     float lx = 0, ly = -99;
     int st = 0;
-  } trail[kDots];
+  } trail[UiSnapshot::kNumVoices];
   // ================================================================ layout:
   // three columns, read down and then across. What comes in | the voices | what
   // goes out
@@ -389,7 +389,9 @@ class MvUI : public UI {
     static const float q[4] = {0, .35f, .69f, 1};
     return q[k];
   }
-  bool split() const { return plug && plug->snap.saved.load(rx) > 0; }
+  bool split() const {
+    return plug && plug->bridge.snapshot.num_catches.load(rx) > 0;
+  }
   int rows(int* r) const {
     int n = 0;
     for (int i = 0; i < kNumAutoVoices; i++)
@@ -621,8 +623,9 @@ class MvUI : public UI {
     }
   }
   int offset() const {
-    return plug && plug->snap.seq.load(rx) ? plug->snap.offset.load(rx)
-                                           : (int)std::lround(v[kTranspose]);
+    return plug && plug->bridge.snapshot.num_blocks.load(rx)
+               ? plug->bridge.snapshot.transpose.load(rx)
+               : (int)std::lround(v[kTranspose]);
   }
   static float neutral(int i) {
     if (isShelf(i) || isFormant(i)) return .5f;
@@ -632,10 +635,11 @@ class MvUI : public UI {
   }
   void set(int i, float x) {
     x = std::clamp(x, kParameters[i].lowest, kParameters[i].highest);
-    if (i == kTranspose && plug) plug->uiCommand.store(3, rx);
+    if (i == kTranspose && plug)
+      plug->bridge.command.store(UiCommand::kUseTransposeKnob, rx);
     if (x == v[i]) return;
     v[i] = hv[i] = x;
-    if (plug && IsRemembered(i)) plug->post(i, x);
+    if (plug && IsRemembered(i)) plug->bridge.turns.Post(i, x);
     setParameterValue(i, x);
     if (i == kChordLowPass && v[kRetiredTone] < 99.5f) once(kRetiredTone, 100);
     if (i == kPanMode) layout();
@@ -650,7 +654,8 @@ class MvUI : public UI {
   // at this place in the song. It is shown as it moves, but never under the
   // hand that holds it, nor before the plugin knows of the last turn made here
   bool rules() const {
-    return plug && plug->snap.rules.load(std::memory_order_acquire);
+    return plug &&
+           plug->bridge.snapshot.is_song_active.load(std::memory_order_acquire);
   }
   bool busy(int i) const {
     return i == drag || i == edit || (env && i == envParam(env)) ||
@@ -669,11 +674,13 @@ class MvUI : public UI {
         if (IsRemembered(i)) parameterChanged(i, hv[i]);
     ruled = r;
     if (!r) return false;
-    auto now = [&](int i) { return plug->snap.now[i].v.load(rx); };
+    auto now = [&](int i) {
+      return plug->bridge.snapshot.settings[i].value.load(rx);
+    };
     for (int i = 0; i < kNumParameters; i++) {
       if (!IsRemembered(i) || busy(i) ||
-          plug->snap.now[i].taken.load(std::memory_order_acquire) !=
-              plug->mail[i].n.load(rx))
+          plug->bridge.snapshot.settings[i].last_turn.load(
+              std::memory_order_acquire) != plug->bridge.turns.Count(i))
         continue;
       const float x =
           i == kChordLowPass ? toned(now(i), now(kRetiredTone)) : now(i);
@@ -692,9 +699,11 @@ class MvUI : public UI {
                           std::max(300.f, 250 * std::pow(72.f, tone * .01f)))
                : lp;
   }  // Tone, from a 0.0.1 project, is shown where it now lives
-  int moves() const { return plug ? plug->snap.moves.load(rx) : 0; }
+  int moves() const {
+    return plug ? plug->bridge.snapshot.num_moves.load(rx) : 0;
+  }
   bool marked(int i) const {
-    return plug && (plug->snap.now[i].marked.load(rx) ||
+    return plug && (plug->bridge.snapshot.settings[i].has_changes.load(rx) ||
                     (i == kScale && marked(kScaleMask)) ||
                     (i == kChordLowPass && marked(kRetiredTone)));
   }
@@ -706,8 +715,8 @@ class MvUI : public UI {
   // host's parameters, and the plugin is told at once
   void clearMoves() {
     for (int i = 0; i < kNumParameters; i++)
-      if (IsRemembered(i)) plug->post(i, v[i]);
-    plug->forgetSong.store(true, std::memory_order_release);
+      if (IsRemembered(i)) plug->bridge.turns.Post(i, v[i]);
+    plug->bridge.forget_song.store(true, std::memory_order_release);
     for (int i = 0; i < kNumParameters; i++)
       if (IsRemembered(i) && hv[i] != v[i]) {
         hv[i] = v[i];
@@ -948,7 +957,7 @@ class MvUI : public UI {
   // what runs through it
   float level(int i) const {
     if (!plug) return 0;
-    const float m = plug->snap.meter[i].load(rx);
+    const float m = plug->bridge.snapshot.meters[i].load(rx);
     return m < 1e-4f ? 0 : std::clamp((20 * std::log10(m) + 54) / 54, 0.f, 1.f);
   }
   void cable(std::initializer_list<float> p, const Color& c, float lv) {
@@ -1008,9 +1017,12 @@ class MvUI : public UI {
       ring({b.x - 2, b.y - 2, b.w + 4, b.h + 4}, 6, kLine);
     if (q.label[0]) {
       std::string l = q.label;
-      if (q.p == kJustTriads && plug && plug->snap.root.load(rx) >= 0)
-        l = noteName(60 + plug->snap.root.load(rx), key(), scale_(), false) +
-            (plug->snap.third.load(rx) == 4 ? "  4:5:6" : "  10:12:15");
+      if (q.p == kJustTriads && plug &&
+          plug->bridge.snapshot.triad_root.load(rx) >= 0)
+        l = noteName(60 + plug->bridge.snapshot.triad_root.load(rx), key(),
+                     scale_(), false) +
+            (plug->bridge.snapshot.triad_third.load(rx) == 4 ? "  4:5:6"
+                                                             : "  10:12:15");
       txt(b.x + b.w + 10, b.y + b.h / 2 + .5f, l.c_str(), 14, on ? kText : kDim,
           ALIGN_LEFT | ALIGN_MIDDLE);
     }
@@ -1055,8 +1067,9 @@ class MvUI : public UI {
     // knobs
     if (plug && !de && !off && (i == kInputThreshold || i == kInputDeEss)) {
       const float g =
-          std::clamp(i == kInputThreshold ? plug->snap.press.load(rx)
-                                          : plug->snap.ess.load(rx),
+          std::clamp(i == kInputThreshold
+                         ? plug->bridge.snapshot.compressor_db.load(rx)
+                         : plug->bridge.snapshot.de_esser_db.load(rx),
                      0.f, 24.f) /
           24;
       if (g > .01f) {
@@ -1067,8 +1080,9 @@ class MvUI : public UI {
         stroke();
       }
     }
-    if (i == kChordLowPass && plug && plug->snap.wheel.load(rx) > .004f) {
-      const float f = v[i] * std::exp2(plug->snap.wheel.load(rx) *
+    if (i == kChordLowPass && plug &&
+        plug->bridge.snapshot.wheel.load(rx) > .004f) {
+      const float f = v[i] * std::exp2(plug->bridge.snapshot.wheel.load(rx) *
                                        std::log2(250 / v[i])),
                   w = a0 + (a1 - a0) *
                                std::clamp(toU(i, std::max(f, 300.f)), 0.f, 1.f);
@@ -1426,7 +1440,7 @@ class MvUI : public UI {
     dot(WX, WY, Wr - 3, kPanel);
     // the middle is a tuner: ivory where you sing, and the note's own colour
     // where the tuning puts you
-    const float sg = plug ? plug->snap.sung.load(rx) : 0;
+    const float sg = plug ? plug->bridge.snapshot.singer_note.load(rx) : 0;
     const float R = Wr - 13, sp = .95f;
     beginPath();
     arc(WX, WY, R, -(float)M_PI / 2 - sp, -(float)M_PI / 2 + sp, CW);
@@ -1438,8 +1452,9 @@ class MvUI : public UI {
     fillColor(kDim);
     fill();
     if (sg > 0) {
-      const int jr = plug->snap.root.load(rx), jt = plug->snap.third.load(rx),
-                r = v[kTuneOn] > .5f ? plug->snap.note.load(rx)
+      const int jr = plug->bridge.snapshot.triad_root.load(rx),
+                jt = plug->bridge.snapshot.triad_third.load(rx),
+                r = v[kTuneOn] > .5f ? plug->bridge.snapshot.tuned_note.load(rx)
                                      : (int)std::lround(sg),
                 ov = ((r - jr) % 12 + 12) % 12;
       const float aim = jr < 0     ? 0
@@ -1453,7 +1468,8 @@ class MvUI : public UI {
         const float a = -(float)M_PI / 2 + sp * std::clamp(x / 60, -1.f, 1.f);
         dot(WX + std::cos(a) * R, WY + std::sin(a) * R, z, q);
       };
-      if (v[kTuneOn] > .5f) pin(c + plug->snap.fixed.load(rx), h, 6.5f);
+      if (v[kTuneOn] > .5f)
+        pin(c + plug->bridge.snapshot.correction_cents.load(rx), h, 6.5f);
       pin(c, kYou, 4);
       char b[16];
       mid(WX, WY - 1, noteName(r, k, s), 32, h, true);
@@ -1538,7 +1554,7 @@ class MvUI : public UI {
   int gemHit(double x, double y) const {
     if (plug)
       for (int i = 0; i < 3 * kNumAutoVoices; i++) {
-        const auto& q = plug->snap.v[96 + i];
+        const auto& q = plug->bridge.snapshot.voices[96 + i];
         if (q.state.load(rx) && q.level.load(rx) > .05f) {
           const float dx = (float)x - cx0 - half * q.pan.load(rx),
                       dy = (float)y - Y(q.pitch.load(rx));
@@ -1548,7 +1564,7 @@ class MvUI : public UI {
     return -1;
   }  // which diamond: voice i's copy c is i+6c
   void gemTo(double x, double y) {
-    const float sg = plug->snap.sung.load(rx);
+    const float sg = plug->bridge.snapshot.singer_note.load(rx);
     if (v[kAutoPanRange] > .5f)
       set(AutoVoiceParameter(gem, kAutoVoicePan),
           std::round(100 * std::clamp(((float)(x - cx0) / half + gemPan) /
@@ -1604,7 +1620,7 @@ class MvUI : public UI {
     resetScissor();
     bool dn[128] = {}, hd[128] = {}, hm[128] = {};
     if (plug)
-      for (auto& q : plug->snap.v) {
+      for (auto& q : plug->bridge.snapshot.voices) {
         const int st = q.state.load(rx), k = (int)std::lround(q.pitch.load(rx));
         if (st && st != 3 && k >= 0 && k < 128 && q.level.load(rx) > .3f)
           (st == 2 ? hd : st == 4 ? hm : dn)[k] = true;
@@ -1670,7 +1686,7 @@ class MvUI : public UI {
     if (plug) {
       const auto now = Clock::now();
       // a slide leaves a trail, paler than the voice, that catches up with it
-      for (int i = 0; i < kDots; i++) {
+      for (int i = 0; i < UiSnapshot::kNumVoices; i++) {
         Trail& t = trail[i];
         const Color c = mix(t.st == 4   ? kHarm
                             : t.st >= 2 ? kHeld
@@ -1693,7 +1709,7 @@ class MvUI : public UI {
         }
       }
       for (int pass = 0; pass < 2; pass++)
-        for (auto& q : plug->snap.v) {
+        for (auto& q : plug->bridge.snapshot.voices) {
           const int st = q.state.load(rx);
           const bool pad = st == 2 || st == 3;
           if (!st || pad != (pass == 0)) continue;
@@ -1715,7 +1731,7 @@ class MvUI : public UI {
             lineTo(x, y + 7.5f);
             lineTo(x - 7.5f, y);
             closePath();
-            const int me = (int)(&q - plug->snap.v) - 96,
+            const int me = (int)(&q - plug->bridge.snapshot.voices) - 96,
                       on = gem >= 0 ? gem : gemHit(lastX, lastY);
             if (on >= 0 && me % kNumAutoVoices == on % kNumAutoVoices) {
               strokeColor(kText);
@@ -1791,10 +1807,12 @@ class MvUI : public UI {
               (side ? ALIGN_LEFT : ALIGN_RIGHT) | ALIGN_MIDDLE, true);
         }
       }
-      const float sg = plug->snap.sung.load(rx);
+      const float sg = plug->bridge.snapshot.singer_note.load(rx);
       if (sg > lo && sg < hi) {
         const float o =
-            sg + (v[kTuneOn] > .5f ? plug->snap.fixed.load(rx) * .01f : 0);
+            sg + (v[kTuneOn] > .5f
+                      ? plug->bridge.snapshot.correction_cents.load(rx) * .01f
+                      : 0);
         dot(cx, Y(o), 5, kPanel);
         beginPath();
         circle(cx, Y(o), 5);
@@ -1802,11 +1820,11 @@ class MvUI : public UI {
         strokeWidth(2.4f);
         stroke();
       }
-      if (plug->snap.choosing.load(rx)) {
+      if (plug->bridge.snapshot.is_choosing_transpose.load(rx)) {
         mid(cx, Y(98), "Press a key: middle C is no transpose", 15, kText);
         return;
       }
-      if (plug->snap.learning.load(rx)) {
+      if (plug->bridge.snapshot.is_learning.load(rx)) {
         mid(cx, Y(98), "Press the lowest key of your keyboard", 15, kText);
         return;
       }
@@ -1815,8 +1833,9 @@ class MvUI : public UI {
   }
   // ================================================================ the pad
   bool engaged() const {
-    return plug && plug->snap.seq.load(rx) ? plug->snap.engaged.load(rx) != 0
-                                           : v[kSustain] > .5f;
+    return plug && plug->bridge.snapshot.num_blocks.load(rx)
+               ? plug->bridge.snapshot.is_pad_on.load(rx) != 0
+               : v[kSustain] > .5f;
   }
   static bool sure(Clock::time_point t) {
     return t.time_since_epoch().count() &&
@@ -1826,8 +1845,8 @@ class MvUI : public UI {
     const bool on = engaged(), h = hotRow == -3;
     panel(padB, PADI, "Pad", kHeld);
     const Box b = sustainB();
-    const int n = plug ? plug->snap.sustained.load(rx) : 0,
-              st = plug ? plug->snap.padState.load(rx) : 0;
+    const int n = plug ? plug->bridge.snapshot.num_pad_notes.load(rx) : 0,
+              st = plug ? plug->bridge.snapshot.pad_state.load(rx) : 0;
     if (on) {
       beginPath();
       roundedRect(b.x - 12, b.y - 12, b.w + 24, b.h + 24, 18);
@@ -1848,7 +1867,7 @@ class MvUI : public UI {
     char t[48];
     if (!on)
       std::snprintf(t, 48, "%s",
-                    plug && plug->snap.recording.load(rx)
+                    plug && plug->bridge.snapshot.is_recording.load(rx)
                         ? "Recording: a catch is saved"
                         : "");
     else if (st == 1)
@@ -1872,7 +1891,7 @@ class MvUI : public UI {
       const Box q = emptyB();
       char c[32];
       std::snprintf(c, 32, sure(asked) ? "Clear all?" : "%d in song",
-                    plug->snap.saved.load(rx));
+                    plug->bridge.snapshot.num_catches.load(rx));
       rr(q, 5, sure(asked) ? kLive : hotRow == -5 ? kEdge : kDark);
       mid(q.x + q.w / 2, q.y + q.h / 2 + .5f, c, 13,
           sure(asked) ? kDark : kDim);
@@ -1886,8 +1905,8 @@ class MvUI : public UI {
     panel(keysP, PIANO, "Keyboard", kKeys);
     const int bs = (int)std::lround(v[kCatchKey]);
     const bool ck = v[kControlKeys] > .5f,
-               ln = plug && plug->snap.learning.load(rx);
-    const int hd = plug ? plug->snap.heard.load(rx) : -1;
+               ln = plug && plug->bridge.snapshot.is_learning.load(rx);
+    const int hd = plug ? plug->bridge.snapshot.last_key.load(rx) : -1;
     const bool fresh = keyAt.time_since_epoch().count() &&
                        Clock::now() - keyAt < std::chrono::milliseconds(1500);
     {
@@ -2639,14 +2658,14 @@ class MvUI : public UI {
     if (!wheelDrag) ease(wheelA, wheelTarget());
     ease(lightA, (float)((key() * 7) % 12));
     if (plug) {
-      const int l = plug->snap.learnt.exchange(-1, rx);
+      const int l = plug->bridge.snapshot.learned_key.exchange(-1, rx);
       if (l >= 0) {
         once(kCatchKey, (float)l);
         if (v[kControlKeys] < .5f) once(kControlKeys, 1);
       }
-      const Snapshot& n = plug->snap;
+      const UiSnapshot& n = plug->bridge.snapshot;
       {
-        const int k = n.heard.load(rx);
+        const int k = n.last_key.load(rx);
         if (k != keySeen) {
           keySeen = k;
           keyAt = now;
@@ -2657,8 +2676,8 @@ class MvUI : public UI {
       auto mx = [&](int q) { h = (h ^ (uint32_t)q) * 1099511628211ull; };
       for (int i = 0; i < 5; i++) mx((int)std::lround(level(i) * 60));
       mx(now - keyAt < std::chrono::milliseconds(1500));
-      for (int i = 0; i < kDots; i++) {
-        auto& q = n.v[i];
+      for (int i = 0; i < UiSnapshot::kNumVoices; i++) {
+        auto& q = n.voices[i];
         const int st = q.state.load(rx);
         mx(st);
         Trail& t = trail[i];
@@ -2697,27 +2716,27 @@ class MvUI : public UI {
             now - t.t[(t.at + 39) % 40] < std::chrono::milliseconds(1150))
           go = true;
       }
-      const float sg = n.sung.load(rx);
+      const float sg = n.singer_note.load(rx);
       mx(sg > 0 ? (int)std::lround(sg * 20) : 0);
       mx((int)std::lround(n.wheel.load(rx) * 100));
-      mx((int)std::lround(n.fixed.load(rx) / 4));
-      mx((int)std::lround(n.press.load(rx) * 3));
-      mx((int)std::lround(n.ess.load(rx) * 3));
-      mx(n.note.load(rx));
-      mx(n.learning.load(rx));
-      mx(n.sustained.load(rx));
-      mx(n.engaged.load(rx));
-      mx(n.padState.load(rx));
-      mx(n.offset.load(rx));
-      mx(n.choosing.load(rx));
-      mx(n.saved.load(rx));
+      mx((int)std::lround(n.correction_cents.load(rx) / 4));
+      mx((int)std::lround(n.compressor_db.load(rx) * 3));
+      mx((int)std::lround(n.de_esser_db.load(rx) * 3));
+      mx(n.tuned_note.load(rx));
+      mx(n.is_learning.load(rx));
+      mx(n.num_pad_notes.load(rx));
+      mx(n.is_pad_on.load(rx));
+      mx(n.pad_state.load(rx));
+      mx(n.transpose.load(rx));
+      mx(n.is_choosing_transpose.load(rx));
+      mx(n.num_catches.load(rx));
       mx(menu == 200 && going >= 0 && leaving(going));
-      mx(n.recording.load(rx));
+      mx(n.is_recording.load(rx));
       mx(sure(asked) * 2 + sure(askedAll));
       mx(moves());
       for (int i = 0; i < kNumParameters; i++)
         if (marked(i)) mx(i);
-      mx(n.root.load(rx) * 8 + n.third.load(rx));
+      mx(n.triad_root.load(rx) * 8 + n.triad_third.load(rx));
       if (h != seen) {
         seen = h;
         go = true;
@@ -2958,7 +2977,8 @@ class MvUI : public UI {
             } else {
               const float t =
                   std::clamp((float)offset() + (s ? 1 : -1), -24.f, 24.f);
-              if (t == v[q.p] && plug) plug->uiCommand.store(3, rx);
+              if (t == v[q.p] && plug)
+                plug->bridge.command.store(UiCommand::kUseTransposeKnob, rx);
               once(q.p, t);
             }
             return true;
@@ -3000,13 +3020,17 @@ class MvUI : public UI {
       }
       if (a == -3) {
         const bool on = engaged();
-        if (plug) plug->uiCommand.store(on ? 2 : 1, std::memory_order_release);
+        if (plug)
+          plug->bridge.command.store(on ? UiCommand::kLetGo : UiCommand::kCatch,
+                                     std::memory_order_release);
         once(kSustain, on ? 0 : 1);
         return true;
       }
       if (a == -4) {
         if (!engaged()) return true;
-        if (plug) plug->uiCommand.store(4, std::memory_order_release);
+        if (plug)
+          plug->bridge.command.store(UiCommand::kCatchAgain,
+                                     std::memory_order_release);
         drag = kCatchAgain;
         editParameter(kCatchAgain, true);
         set(kCatchAgain, 1);
@@ -3014,7 +3038,8 @@ class MvUI : public UI {
       }  // momentary: down while pressed
       if (a == -5) {
         if (sure(asked)) {
-          plug->uiCommand.store(5, std::memory_order_release);
+          plug->bridge.command.store(UiCommand::kClearPadTrack,
+                                     std::memory_order_release);
           asked = {};
         } else
           asked = Clock::now();
@@ -3032,8 +3057,10 @@ class MvUI : public UI {
       }
       if (a == -6) {
         if (plug)
-          plug->uiCommand.store(plug->snap.learning.load(rx) ? 7 : 6,
-                                std::memory_order_release);
+          plug->bridge.command.store(plug->bridge.snapshot.is_learning.load(rx)
+                                         ? UiCommand::kStopLearning
+                                         : UiCommand::kLearnCatchKey,
+                                     std::memory_order_release);
         return true;
       }
       if (a == -10) {
@@ -3470,7 +3497,9 @@ class MvUI : public UI {
     }
     // ---- the way through: each arrow glows with the sound that takes it
     const float me = level(0),
-                ky = plug && plug->snap.seq.load(rx) ? level(2) : 0;
+                ky = plug && plug->bridge.snapshot.num_blocks.load(rx)
+                         ? level(2)
+                         : 0;
     cable({LX + 110, 262, LX + 110, 266}, kYou, me);
     cable({LX + LW, 440, 408, 440, 408, 72, MX - 7, 72}, kYou, me);
     cable({LX + LW, 704, 403, 704, 403, 96, MX - 7, 96}, kKeys, ky);
@@ -3549,7 +3578,7 @@ class MvUI : public UI {
         ALIGN_RIGHT | ALIGN_MIDDLE);
     if (const int n = moves()) {
       char c[40];
-      const bool full = plug->snap.full.load(rx);
+      const bool full = plug->bridge.snapshot.is_song_full.load(rx);
       std::snprintf(c, 40,
                     sure(askedAll) ? "Clear all?"
                     : full         ? "Song memory full"
