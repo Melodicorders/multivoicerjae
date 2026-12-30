@@ -148,8 +148,8 @@ class Multivoicer : public MvPlugin {
     p.padLenMs = g(kPadLen);
     {
       const bool f = g(kPadNotes) > .5f;
-      if (!f && h->p.padFollow && h->sustain && rolling && hostIsRecording &&
-          h->anyPad()) {
+      if (!f && h->pad_.follows_keys() && h->pad_.is_on() && rolling &&
+          hostIsRecording && h->pad_.HasVoices()) {
         pend.on = true;
         pend.t = now;
         pend.src = Click;
@@ -172,7 +172,7 @@ class Multivoicer : public MvPlugin {
     } else if (b != button)
       byParameter(b);
     button = b;
-    if (a && !again && h->sustain && h->n >= quiet)
+    if (a && !again && h->pad_.is_on() && h->n >= quiet)
       grab(true, rolling && hostIsRecording ? Click : Host);
     again = a;
     const int t = (int)std::lround(g(kTranspose));
@@ -202,7 +202,7 @@ class Multivoicer : public MvPlugin {
   // Button, pedal and keys all lead here, and the last action wins
   enum { Host = PadTrack::Host, Click = PadTrack::Click };
   bool grab(bool anew, uint8_t src = Host) {
-    if (h->sustain && (!anew || h->n - grabN < (int64_t)(0.08f * h->fs)))
+    if (h->pad_.is_on() && (!anew || h->n - grabN < (int64_t)(0.08f * h->fs)))
       return false;
     pedalOwns = false;
     grabN = h->n;
@@ -222,7 +222,7 @@ class Multivoicer : public MvPlugin {
         return true;
       }
     }
-    if (h->sustain)
+    if (h->pad_.is_on())
       recatch();
     else
       h->setSustain(true);
@@ -231,8 +231,9 @@ class Multivoicer : public MvPlugin {
       pend.t = now;
       pend.src = src;
       pend.late = false;
-      pend.mute = src == Click && h->state == Harm::Armed;
-      if ((h->padOpen && !h->p.padFollow) || pend.mute)
+      pend.mute =
+          src == Click && h->pad_.state() == multivoicer::PadState::kArmed;
+      if ((h->pad_.is_open() && !h->pad_.follows_keys()) || pend.mute)
         note(PadTrack::LetGo, src, 1);
     }
     mirrored = src == Host;
@@ -240,7 +241,7 @@ class Multivoicer : public MvPlugin {
   }
   void letGo(uint8_t src = Host) {
     pedalOwns = false;
-    if (!h->sustain) return;
+    if (!h->pad_.is_on()) return;
     if (src == Click && hostIsRecording) takeover = true;
     commit(true, true); /* however short, it rang */
     if (rolling && !pend.on && (src == Host || hostIsRecording))
@@ -537,16 +538,17 @@ class Multivoicer : public MvPlugin {
   // the keyboard plays it)
   void commit(bool last = false, bool cut = false) {
     if (!pend.on) return;
-    if (!h->sustain) {
+    if (!h->pad_.is_on()) {
       pend.on = false;
       return;
     }
-    if (!(h->state == Harm::Ringing || (cut && h->state == Harm::Catching)) ||
-        (h->padOpen && !h->p.padFollow && !last) ||
+    if (!(h->pad_.state() == multivoicer::PadState::kRinging ||
+          (cut && h->pad_.state() == multivoicer::PadState::kCatching)) ||
+        (h->pad_.is_open() && !h->pad_.follows_keys() && !last) ||
         (!last &&
          h->n - grabN < (int64_t)((h->p.padLenMs * 0.001f + 0.12f) * h->fs)))
       return;
-    if (!h->p.padFollow && !h->anyPad()) return;
+    if (!h->pad_.follows_keys() && !h->pad_.HasVoices()) return;
     if (!have) return;
     if (pend.src == Host) {
       const int k = track->find(pend.t, PadTrack::Catch, Host, NEAR);
@@ -640,7 +642,7 @@ class Multivoicer : public MvPlugin {
         mirrored = pedalOwns = false;
         grabN = h->n;
         pend.on = false;
-      } else if (e.kind == PadTrack::LetGo && h->sustain) {
+      } else if (e.kind == PadTrack::LetGo && h->pad_.is_on()) {
         h->setSustain(false);
         pend.on = false;
       }
@@ -657,7 +659,7 @@ class Multivoicer : public MvPlugin {
       if (e.src == Host && e.pass != pass && e.t >= from &&
           e.t < now - NEAR - 0.1 &&
           !(e.kind == PadTrack::Catch && pend.on &&
-            h->state == Harm::Catching)) {
+            h->pad_.state() == multivoicer::PadState::kCatching)) {
         if (e.kind == PadTrack::LetGo && !e.value && mirrored && born)
           h->setSustain(false);
         track->erase(i);
@@ -666,7 +668,7 @@ class Multivoicer : public MvPlugin {
     }
   }
   void recatch() {
-    if (h->sustain) {
+    if (h->pad_.is_on()) {
       h->setSustain(false);
       h->setSustain(true);
     }
@@ -870,9 +872,9 @@ class Multivoicer : public MvPlugin {
       sounding[a] = (int8_t)t;
       lastKey = a;
       lastAt = h->n;
-      const bool waits = h->padOpen && h->padOpenAt < 0;
+      const bool waits = h->pad_.is_open() && h->pad_.first_key_at() < 0;
       h->noteOn(t, b / 127.f);
-      if (waits && h->padOpenAt >= 0) {
+      if (waits && h->pad_.first_key_at() >= 0) {
         pend.t = now;
         pend.late = true;
       }
@@ -884,11 +886,11 @@ class Multivoicer : public MvPlugin {
       if (a == 64 || a == 66) {
         const bool dn = b >= 64;
         if (dn && !pedal) {
-          if (chased >= 0 && now - chased < 0.06 && h->sustain)
+          if (chased >= 0 && now - chased < 0.06 && h->pad_.is_on())
             pedalOwns = true; /* the host restates a pedal held across the
                                  start: that pad is already back */
           else {
-            const bool was = h->sustain;
+            const bool was = h->pad_.is_on();
             if (grab(true)) pedalOwns = !was;
           }
         } else if (!dn && pedal && pedalOwns)
@@ -1045,7 +1047,8 @@ class Multivoicer : public MvPlugin {
                                          : 0.5f * (l + r);
       }  // a mic on one side only is still full level
       h->process(mono, out[0] + i, out[1] + i, e - i);
-      if (pend.on && pend.mute && h->state == Harm::Ringing) {
+      if (pend.on && pend.mute &&
+          h->pad_.state() == multivoicer::PadState::kRinging) {
         pend.t = now;
         pend.late = true;
         pend.mute = false;
@@ -1073,13 +1076,14 @@ class Multivoicer : public MvPlugin {
     int c = 0;
     for (int q = 0; q < 96; q++) {
       const bool pad = q >= 48;
-      const auto& x =
-          pad ? h->pad_.group().begin()[q - 48] : h->live_.group().begin()[q];
+      const auto& x = pad ? h->pad_.layer().group().begin()[q - 48]
+                          : h->live_.group().begin()[q];
       auto& s = snap.v[q];
       const bool wait = pad && x.vowel < 0;
       s.pitch.store(
           x.pitch + x.just_cents * .01f +
-              (pad && !h->p.padFollow ? h->caught.bend - h->ref : h->bend),
+              (pad && !h->pad_.follows_keys() ? h->pad_.sound().bend - h->ref
+                                              : h->bend),
           rx);
       s.pan.store(x.pan == multivoicer::kNoPan ? 0 : x.pan, rx);
       s.level.store(wait ? 1 : x.envelope * x.level, rx);
@@ -1117,8 +1121,8 @@ class Multivoicer : public MvPlugin {
     }
     snap.learning.store(learning, rx);
     snap.sustained.store(c, rx);
-    snap.engaged.store(h->sustain, rx);
-    snap.padState.store(h->state, rx);
+    snap.engaged.store(h->pad_.is_on(), rx);
+    snap.padState.store(static_cast<int>(h->pad_.state()), rx);
     snap.offset.store(offset(), rx);
     snap.choosing.store(choosing, rx);
     snap.root.store(h->leadTriad.root, rx);

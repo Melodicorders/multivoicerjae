@@ -54,6 +54,7 @@ dpf_add_plugin(Multivoicer
             source/dsp/reverb.cc
             source/engine/audio_history.cc
             source/engine/auto_voices.cc
+            source/engine/caught_pad.cc
             source/engine/copy_leveler.cc
             source/engine/grain_player.cc
             source/engine/just_tuner.cc
@@ -63,6 +64,7 @@ dpf_add_plugin(Multivoicer
             source/engine/pitch_corrector.cc
             source/engine/pitch_detector.cc
             source/engine/pitch_line.cc
+            source/engine/pressed_keys.cc
             source/engine/room.cc
             source/engine/voice.cc
             source/engine/voice_group.cc

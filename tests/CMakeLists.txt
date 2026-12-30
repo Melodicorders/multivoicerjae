@@ -23,6 +23,7 @@ add_library(release_flags STATIC
   ${source}/dsp/reverb.cc
   ${source}/engine/audio_history.cc
   ${source}/engine/auto_voices.cc
+  ${source}/engine/caught_pad.cc
   ${source}/engine/copy_leveler.cc
   ${source}/engine/grain_player.cc
   ${source}/engine/just_tuner.cc
@@ -32,6 +33,7 @@ add_library(release_flags STATIC
   ${source}/engine/pitch_corrector.cc
   ${source}/engine/pitch_detector.cc
   ${source}/engine/pitch_line.cc
+  ${source}/engine/pressed_keys.cc
   ${source}/engine/room.cc
   ${source}/engine/voice.cc
   ${source}/engine/voice_group.cc
@@ -56,6 +58,7 @@ add_executable(unit_tests
   ${source}/dsp/reverb_test.cc
   ${source}/engine/audio_history_test.cc
   ${source}/engine/auto_voices_test.cc
+  ${source}/engine/caught_pad_test.cc
   ${source}/engine/copy_leveler_test.cc
   ${source}/engine/grain_player_test.cc
   ${source}/engine/just_tuner_test.cc
@@ -65,6 +68,7 @@ add_executable(unit_tests
   ${source}/engine/pitch_corrector_test.cc
   ${source}/engine/pitch_detector_test.cc
   ${source}/engine/pitch_line_test.cc
+  ${source}/engine/pressed_keys_test.cc
   ${source}/engine/random_test.cc
   ${source}/engine/room_test.cc
   ${source}/engine/voice_group_test.cc
