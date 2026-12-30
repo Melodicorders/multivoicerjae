@@ -1073,7 +1073,8 @@ class Multivoicer : public MvPlugin {
     int c = 0;
     for (int q = 0; q < 96; q++) {
       const bool pad = q >= 48;
-      const auto& x = pad ? h->pad_.v[q - 48] : h->live_.v[q];
+      const auto& x =
+          pad ? h->pad_.group.begin()[q - 48] : h->live_.group.begin()[q];
       auto& s = snap.v[q];
       const bool wait = pad && x.vowel < 0;
       s.pitch.store(

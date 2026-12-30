@@ -26,7 +26,8 @@ add_library(release_flags STATIC
   ${source}/engine/just_tuner.cc
   ${source}/engine/period_tracker.cc
   ${source}/engine/pitch_detector.cc
-  ${source}/engine/voice.cc)
+  ${source}/engine/voice.cc
+  ${source}/engine/voice_group.cc)
 target_include_directories(release_flags PUBLIC ${source} ${CMAKE_SOURCE_DIR})
 target_compile_definitions(release_flags PUBLIC _USE_MATH_DEFINES)
 target_compile_options(release_flags PRIVATE
@@ -49,6 +50,7 @@ add_executable(unit_tests
   ${source}/engine/period_tracker_test.cc
   ${source}/engine/pitch_detector_test.cc
   ${source}/engine/random_test.cc
+  ${source}/engine/voice_group_test.cc
   ${source}/engine/voice_test.cc
   ${source}/music/interval_test.cc
   ${source}/music/just_intonation_test.cc
