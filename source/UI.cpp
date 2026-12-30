@@ -2,6 +2,7 @@
 #include "Shared.hpp"
 #include "Font.hpp"
 #include "Voicings.hpp"
+#include <bitset>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -247,7 +248,7 @@ class MvUI : public UI {
   // The reel counts steps of the scale, or semitones in Chromatic. The one in the middle sounds
   static constexpr float TURN=.42f,RAD=80;
   // The steps: in a scale of seven notes a 3rd is a 3rd, whatever the key makes of it. In any other the notes themselves are counted, from the tonic up and down, two octaves each way; in Chromatic those are the semitones
-  int notes()const{ return __builtin_popcount(mask()&0xFFF); } bool seven()const{ return notes()==7; } int reach()const{ return seven()?14:2*notes(); }
+  int notes()const{ return (int)std::bitset<32>(mask()&0xFFF).count(); } bool seven()const{ return notes()==7; } int reach()const{ return seven()?14:2*notes(); }
   int semisAt(int step)const{ const int a=std::abs(step),g=step<0?-1:1; if(seven())return g*semisOf(a); const int n=notes(); int b[12],k=0; for(int q=0;q<12;q++)if(mask()>>q&1)b[k++]=q; const int i=a%n; return g*(a/n*12+(i?(g>0?b[i]:12-b[n-i]):0)); }
   int stepOf(int semis)const{ if(seven())return (semis<0?-1:1)*genOf(semis); int best=0; for(int a=0;a<=reach();a++)for(int st:{a,-a})if(std::abs(semisAt(st)-semis)<std::abs(semisAt(best)-semis))best=st; return best; }
   int heard(int voice)const{ return semisAt(stepOf((int)std::lround(v[ivp(voice,1)]))); } std::string nameOf(int semis)const{ return intervalName(semis,seven()); } int kind()const{ return mask(); }
