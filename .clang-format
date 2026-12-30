@@ -1,6 +1,7 @@
-# Placeholder: formatting is switched off until we agree on a style.
-# To adopt one, delete DisableFormat and adjust the settings below.
-DisableFormat: true
-BasedOnStyle: LLVM
-IndentWidth: 2
-ColumnLimit: 0
+# uvx clang-format==19.1.7 -i <file>
+BasedOnStyle: Google
+DerivePointerAlignment: false
+PointerAlignment: Left
+# Comments were wrapped once, by hand where they hold lists. Reflowing them
+# again would run the list items together.
+ReflowComments: false

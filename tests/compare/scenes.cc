@@ -158,7 +158,8 @@ void Tuning(Player& p) {
   p.Sing(61.3f, 0.4);
   p.SetByHost("scale", 1);
   p.SetByHost("key", 0);
-  for (float note : {39.2f, 45.6f, 51.0f, 69.4f, 76.6f, 80.8f}) p.Sing(note, 0.3);
+  for (float note : {39.2f, 45.6f, 51.0f, 69.4f, 76.6f, 80.8f})
+    p.Sing(note, 0.3);
   p.SetByHost("tuneto", 1);
   Down(p, {61, 66});
   p.Sing(63.4f, 0.6);
@@ -328,15 +329,15 @@ void EffectMoves(Player& p) {
   p.Click(1);
   p.Sing(57, 0.3);
   const char* symbols[] = {
-      "gate",      "comp",       "ratio",      "deess",      "drive",
-      "model",     "hp",         "lp",         "lowhz",      "low",
-      "highhz",    "high",       "fx",         "chordhp",    "chorddrive",
-      "chordmodel", "chordlp",   "chordlowhz", "chordlow",   "chordhighhz",
-      "chordhigh", "chordchorus", "chordfx",   "harmhp",     "harmdrive",
-      "harmmodel", "harmlp",     "harmlowhz",  "harmlow",    "harmhighhz",
-      "harmhigh",  "harmchorus", "harmfx",     "padhp",      "paddrive",
-      "padmodel",  "padlp",      "padlowhz",   "padlow",     "padhighhz",
-      "padhigh",   "padchorus",  "padfx"};
+      "gate",       "comp",        "ratio",      "deess",    "drive",
+      "model",      "hp",          "lp",         "lowhz",    "low",
+      "highhz",     "high",        "fx",         "chordhp",  "chorddrive",
+      "chordmodel", "chordlp",     "chordlowhz", "chordlow", "chordhighhz",
+      "chordhigh",  "chordchorus", "chordfx",    "harmhp",   "harmdrive",
+      "harmmodel",  "harmlp",      "harmlowhz",  "harmlow",  "harmhighhz",
+      "harmhigh",   "harmchorus",  "harmfx",     "padhp",    "paddrive",
+      "padmodel",   "padlp",       "padlowhz",   "padlow",   "padhighhz",
+      "padhigh",    "padchorus",   "padfx"};
   for (const char* symbol : symbols) {
     const float low = p.Minimum(symbol), high = p.Maximum(symbol);
     p.SetByHost(symbol, high);
@@ -598,16 +599,17 @@ std::string OldPadTrack(int version) {
   Put<float>(out, 44100);
   Put<float>(out, 1.0f / 32767);
   for (int32_t x : {length, periods, voices, 0, 4}) Put(out, x);
-  if (first) {  // gain, width, tone, slope, gain, -, drift, follow, formant, bend
-    for (float x : {0.9f, 0.7f, 0.6f, 0.5f, 0.9f, 0.0f, 5.0f, 0.45f, 1.0f, 0.0f}) {
+  if (first) {  // gain, width, tone, slope, gain, -, drift, follow, formant,
+                // bend
+    for (float x :
+         {0.9f, 0.7f, 0.6f, 0.5f, 0.9f, 0.0f, 5.0f, 0.45f, 1.0f, 0.0f}) {
       Put(out, x);
     }
     Put<int32_t>(out, 1);  // voices per key
   } else {
-    const float fx[27] = {0.9f, 5,     0.45f, 0,     0,    0.7f, 45,
-                          0,    0.02f, 20,    30,    180,  3,    4000,
-                          -2,   6000,  1,     0.8f,  1,    100,  0,
-                          180,  0,     4000,  0,     20000, 1};
+    const float fx[27] = {0.9f, 5,   0.45f, 0,   0,    0.7f, 45,   0,     0.02f,
+                          20,   30,  180,   3,   4000, -2,   6000, 1,     0.8f,
+                          1,    100, 0,     180, 0,    4000, 0,    20000, 1};
     for (float x : fx) Put(out, x);
     for (int32_t x : {1, 2, 1 | 2 | 1 << 2}) Put(out, x);
   }
@@ -622,7 +624,8 @@ std::string OldPadTrack(int version) {
   for (int k = 0; k < periods; ++k) Put<float>(out, 1);
   for (int k = 0; k < periods; ++k) Put<float>(out, 0.001f * k);
   for (int i = 0; i < length; ++i) {
-    Put<int16_t>(out, static_cast<int16_t>(8000 * std::sin(i * 2 * 3.14159265 / 200)));
+    Put<int16_t>(
+        out, static_cast<int16_t>(8000 * std::sin(i * 2 * 3.14159265 / 200)));
   }
   Put<double>(out, 1.5);  // let go
   for (uint8_t b : {2, 1, 0, 0}) Put(out, b);
@@ -662,8 +665,9 @@ void SavedData(Player& p) {
 
   const std::string pads = Decode(real.pads), moves = Decode(real.moves);
   for (int i = 0; i < 50; ++i) {  // cut short
-    LoadAndPlay(p, {Encode(pads.substr(0, pads.size() * i / 50)),
-                    Encode(moves.substr(0, moves.size() * i / 50))},
+    LoadAndPlay(p,
+                {Encode(pads.substr(0, pads.size() * i / 50)),
+                 Encode(moves.substr(0, moves.size() * i / 50))},
                 0.02);
   }
   uint32_t seed = 7;
@@ -760,7 +764,8 @@ void RoughInput(Player& p) {
   p.Input(0.5, [&](float& l, float& r) { l = r = noise(); });
   p.Click(1);
   int i = 0;
-  p.Input(0.5, [&](float& l, float& r) { l = r = (i++ / 120) % 2 ? 1.0f : -1.0f; });
+  p.Input(0.5,
+          [&](float& l, float& r) { l = r = (i++ / 120) % 2 ? 1.0f : -1.0f; });
   p.Sing(57, 0.5);
   p.Input(0.2, [&](float& l, float& r) {
     l = i++ % 700 ? 0.1f : std::numeric_limits<float>::quiet_NaN();
@@ -787,7 +792,8 @@ void Parameters(Player& p) {
   for (int i = 0; i < p.NumParameters(); ++i) {
     const std::string name = p.Symbol(i);
     const char* symbol = name.c_str();
-    for (float value : {p.Minimum(symbol), p.Maximum(symbol), p.Default(symbol)}) {
+    for (float value :
+         {p.Minimum(symbol), p.Maximum(symbol), p.Default(symbol)}) {
       p.SetByHost(symbol, value);
       p.Sing(57, 0.03);
     }

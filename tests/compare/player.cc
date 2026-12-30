@@ -82,7 +82,8 @@ struct Player::Impl {
     Instance()->hostIsOffline = offline;
 
     for (auto& event : events) {
-      if (event.frame >= static_cast<uint32_t>(frames)) event.frame = frames - 1;
+      if (event.frame >= static_cast<uint32_t>(frames))
+        event.frame = frames - 1;
     }
     const float* inputs[2] = {in_left.data(), in_right.data()};
     float* outputs[2] = {out_left.data(), out_right.data()};
@@ -99,7 +100,8 @@ struct Player::Impl {
                  static_cast<unsigned long long>(window.SnapshotHash()));
     if (Instance()->hostTailSamples != last_tail) {
       last_tail = Instance()->hostTailSamples;
-      std::fprintf(tail, "%lld %u\n", static_cast<long long>(blocks), last_tail);
+      std::fprintf(tail, "%lld %u\n", static_cast<long long>(blocks),
+                   last_tail);
     }
     ++blocks;
   }
@@ -194,9 +196,7 @@ void Player::Silence(double seconds) {
 void Player::NoteOn(int key, float velocity, int offset) {
   impl_->Midi(offset, 0x90, key, static_cast<uint8_t>(velocity * 127));
 }
-void Player::NoteOff(int key, int offset) {
-  impl_->Midi(offset, 0x80, key, 0);
-}
+void Player::NoteOff(int key, int offset) { impl_->Midi(offset, 0x80, key, 0); }
 void Player::Control(int controller, int value) {
   impl_->Midi(0, 0xB0, controller, value);
 }
