@@ -41,6 +41,8 @@ add_executable(unit_tests
   ${source}/music/just_intonation_test.cc
   ${source}/music/pan_shape_test.cc
   ${source}/music/scale_test.cc
+  ${source}/song/song_memory_file_test.cc
+  ${source}/song/song_memory_test.cc
   robustness_test.cc
   support/signal.cc
   support/signal_test.cc)
