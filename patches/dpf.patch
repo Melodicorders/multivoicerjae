@@ -1,0 +1,71 @@
+diff -ru a/distrho/DistrhoPlugin.hpp b/distrho/DistrhoPlugin.hpp
+--- a/distrho/DistrhoPlugin.hpp
++++ b/distrho/DistrhoPlugin.hpp
+@@ -50,6 +50,11 @@
+ class Plugin
+ {
+ public:
++    // Multivoicer patch: set by the VST3 wrapper before each run(); and the ring-out the plugin reports to the host
++    bool hostIsOffline = false;
++    bool hostIsRecording = false;
++    uint32_t hostTailSamples = 0;
++
+    /**
+       Plugin class constructor.@n
+       You must set all parameter values to their defaults, matching ParameterRanges::def.
+diff -ru a/distrho/src/DistrhoPluginVST3.cpp b/distrho/src/DistrhoPluginVST3.cpp
+--- a/distrho/src/DistrhoPluginVST3.cpp
++++ b/distrho/src/DistrhoPluginVST3.cpp
+@@ -1608,6 +1608,8 @@
+         }
+ 
+        #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
++        static_cast<Plugin*>(fPlugin.getInstancePointer())->hostIsOffline = data->process_mode == V3_OFFLINE; // Multivoicer patch
++        static_cast<Plugin*>(fPlugin.getInstancePointer())->hostIsRecording = data->ctx != nullptr && (data->ctx->state & V3_PROCESS_CTX_RECORDING) != 0;
+         const uint32_t midiEventCount = inputEventList.convert(fMidiEvents);
+         fPlugin.run(inputs, outputs, data->nframes, fMidiEvents, midiEventCount);
+        #else
+@@ -1659,21 +1661,29 @@
+ 
+     uint32_t getTailSamples() const noexcept
+     {
+-        return 0;
++        return static_cast<Plugin*>(fPlugin.getInstancePointer())->hostTailSamples; // Multivoicer patch
+     }
+ 
+     // ----------------------------------------------------------------------------------------------------------------
+     // v3_edit_controller interface calls
+ 
++    // Multivoicer patch: list the plugin's own controls first, then the program, then only the MIDI messages in use. IDs are unchanged.
++    static constexpr int kNumListedCC = 5;
++    static int listedCC(const int i) noexcept { static const int cc[kNumListedCC] = { 1, 64, 120, 123, 129 }; return cc[i]; }
++
+     int32_t getParameterCount() const noexcept
+     {
+-        return fVst3ParameterCount;
++        return static_cast<int32_t>(fParameterCount) + kVst3InternalParameterBaseCount + kNumListedCC;
+     }
+ 
+-    v3_result getParameterInfo(const int32_t rindex, v3_param_info* const info) const noexcept
++    v3_result getParameterInfo(const int32_t listIndex, v3_param_info* const info) const noexcept
+     {
+         std::memset(info, 0, sizeof(v3_param_info));
+-        DISTRHO_SAFE_ASSERT_RETURN(rindex >= 0, V3_INVALID_ARG);
++        DISTRHO_SAFE_ASSERT_RETURN(listIndex >= 0 && listIndex < getParameterCount(), V3_INVALID_ARG);
++        const int32_t own = static_cast<int32_t>(fParameterCount);
++        const int32_t rindex = listIndex < own ? listIndex + static_cast<int32_t>(kVst3InternalParameterCount)
++                             : listIndex < own + static_cast<int32_t>(kVst3InternalParameterBaseCount) ? listIndex - own
++                             : static_cast<int32_t>(kVst3InternalParameterMidiCC_start) + listedCC(listIndex - own - static_cast<int32_t>(kVst3InternalParameterBaseCount));
+ 
+         // TODO hash the parameter symbol
+         info->param_id = rindex;
+@@ -3429,7 +3439,8 @@
+         DISTRHO_SAFE_ASSERT_INT_RETURN(channel >= 0 && channel < 16, channel, V3_FALSE);
+         DISTRHO_SAFE_ASSERT_INT_RETURN(cc >= 0 && cc < 130, cc, V3_FALSE);
+ 
+-        *id = kVst3InternalParameterMidiCC_start + channel * 130 + cc;
++        if (cc != 1 && cc != 64 && cc != 120 && cc != 123 && cc != 129) return V3_FALSE;
++        *id = kVst3InternalParameterMidiCC_start + cc; // every channel controls the one instrument
+         return V3_TRUE;
+     }
+ 

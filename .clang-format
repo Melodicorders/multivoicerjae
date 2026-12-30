@@ -1,0 +1,6 @@
+# Placeholder: formatting is switched off until we agree on a style.
+# To adopt one, delete DisableFormat and adjust the settings below.
+DisableFormat: true
+BasedOnStyle: LLVM
+IndentWidth: 2
+ColumnLimit: 0
