@@ -72,6 +72,8 @@ dpf_add_plugin(Multivoicer
             source/engine/vowel_finder.cc
             source/music/interval.cc
             source/music/nearest_note.cc
+            source/song/song_memory.cc
+            source/song/song_memory_file.cc
   FILES_UI source/UI.cpp)
 target_include_directories(Multivoicer PUBLIC source)
 # the sources use M_PI, which Microsoft's compiler only defines on request
