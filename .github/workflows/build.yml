@@ -34,6 +34,19 @@ jobs:
           cmake --build build-sanitize --target unit_tests --parallel
           ctest --test-dir build-sanitize --output-on-failure --no-tests=error
 
+  same-sound:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the reference version comes from the history
+      - name: Configure
+        run: cmake -B build
+      - name: Compare the sound with the reference
+        run: python3 tests/compare/compare.py
+
   windows:
     runs-on: windows-latest
     steps:

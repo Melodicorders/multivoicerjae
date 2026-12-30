@@ -97,8 +97,9 @@ python3 tests/compare/compare.py --speed    # within 5% of the reference
 python3 tests/compare/compare.py --coverage # which lines the scenes run
 ```
 
-It needs clang and has been run on macOS only. A change that is meant to alter
-the sound will fail the comparison; say so in the pull request.
+The first of these also runs on every pull request. It needs clang and has been
+run on macOS only. A change that is meant to alter the sound will fail the
+comparison; say so in the pull request.
 
 ## Licensing
 
