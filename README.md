@@ -13,7 +13,7 @@ The author suffers from excessive academic writing syndrome, where everything is
 
 ## download
 
-grab the latest zip from [Releases](https://github.com/yainstain/multivoicerjae/releases) (no release published yet lol).
+grab the latest zip from [Releases](https://github.com/Melodicorders/multivoicerjae/releases) (no release published yet lol).
 
 ## install
 
@@ -24,7 +24,7 @@ copy the `Multivoicer.vst3` folder into `C:\Program Files\Common Files\VST3\`, t
 you need [Git](https://git-scm.com/), [CMake](https://cmake.org/) 3.15 or later, and a C++17 compiler (on Windows: Visual Studio with "Desktop development with C++"). the first configure downloads [DPF](https://github.com/DISTRHO/DPF), so you need to be online.
 
 ```sh
-git clone https://github.com/yainstain/multivoicerjae.git
+git clone https://github.com/Melodicorders/multivoicerjae.git
 cd multivoicerjae
 cmake -B build
 cmake --build build --config Release
