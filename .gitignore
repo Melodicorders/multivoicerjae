@@ -1,0 +1,51 @@
+# macOS / editors
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Build output
+[Bb]uild/
+[Bb]uild-*/
+cmake-build-*/
+source/build/
+source/bin*/
+/bin/
+/dpf/
+CMakeUserPresets.json
+compile_commands.json
+
+# Compiled files (releases are published on GitHub, not committed)
+*.o
+*.obj
+*.d
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.vst3
+
+# Windows / Visual Studio
+Thumbs.db
+desktop.ini
+.vs/
+out/
+CMakeSettings.json
+*.user
+
+# CMake files from building in the source folder
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+
+# Release packaging
+dist/
+*.zip
+
+# Logs, local settings and secrets
+*.log
+.env
+.claude/settings.local.json

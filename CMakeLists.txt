@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.15)
+project(Multivoicer LANGUAGES C CXX) # the version number lives in source/Shared.hpp
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+# keep the builder's folder names out of the plugin (__FILE__ in assertions, debug info)
+if(MSVC)
+  file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/" build_prefix)
+  file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}/" source_prefix)
+  add_compile_options("/d1trimfile:${build_prefix}" "/d1trimfile:${source_prefix}")
+  add_link_options(/PDBALTPATH:%_PDB%)
+else()
+  add_compile_options("-ffile-prefix-map=${CMAKE_BINARY_DIR}=build" "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.")
+endif()
+
+# DPF is downloaded at a pinned commit, then patched with patches/dpf.patch
+include(FetchContent)
+FetchContent_Declare(dpf
+  GIT_REPOSITORY https://github.com/DISTRHO/DPF.git
+  GIT_TAG b2db699be0a10fb06690313ac5e097bfb4fe5d66
+  UPDATE_COMMAND ""
+  PATCH_COMMAND git apply --ignore-whitespace ${CMAKE_CURRENT_SOURCE_DIR}/patches/dpf.patch)
+FetchContent_MakeAvailable(dpf)
+
+dpf_add_plugin(Multivoicer
+  TARGETS vst3
+  UI_TYPE opengl
+  FILES_DSP source/Multivoicer.cpp
+  FILES_UI source/UI.cpp)
+target_include_directories(Multivoicer PUBLIC source)
+# the sources use M_PI, which Microsoft's compiler only defines on request
+target_compile_definitions(Multivoicer PUBLIC _USE_MATH_DEFINES)
