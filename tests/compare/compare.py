@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright 2026 Jae
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Proves that the current code behaves exactly like the reference version.
 
 Both are built with strict floating point and given the same scenes; every
@@ -13,6 +16,7 @@ Needs the patched DPF sources: run "cmake -B build" once.
 import argparse
 import array
 import concurrent.futures as futures
+import math
 import os
 import pathlib
 import resource
@@ -60,7 +64,7 @@ def build(source, name, flags, link_flags=()):
     units += [p for p in [source / "Multivoicer.cpp"] if p.exists()]
     units += [TESTS / n for n in ("player.cc", "scenes.cc", "scene_player.cc")]
     units.append(DPF / "distrho" / "src" / "DistrhoPlugin.cpp")
-    includes = [source, source / "plugin", TESTS, DPF / "distrho",
+    includes = [source, source / "plugin", ROOT, DPF / "distrho",
                 DPF / "distrho" / "src", DPF / "dgl"]
     base = [CXX, "-std=c++17", "-D_USE_MATH_DEFINES", "-DDISTRHO_PLUGIN_TARGET_STATIC",
             *flags, *(f"-I{p}" for p in includes)]
@@ -80,6 +84,15 @@ def play(player, scene, env=None):
     if done.returncode or "runtime error" in done.stderr:
         return out, f"{scene}: exit {done.returncode}\n{done.stderr[-3000:]}"
     return out, None
+
+
+def non_finite(scene, audio):
+    """A NaN equals a NaN, so output holding one proves nothing."""
+    samples = array.array("f", audio.read_bytes())
+    bad = [i for i, x in enumerate(samples) if not math.isfinite(x)]
+    if bad:
+        return f"{scene}: {len(bad)} samples are not finite, the first is {bad[0] // 2}"
+    return None
 
 
 def first_difference(scene, name, old, new):
@@ -102,7 +115,9 @@ def first_difference(scene, name, old, new):
 
 
 def scene_names(player, wanted):
-    names = run([player, "--list"]).stdout.split()
+    # a coverage build would otherwise leave default.profraw in the working folder
+    env = dict(os.environ, LLVM_PROFILE_FILE=str(player.parent / "list.profraw"))
+    names = run([player, "--list"], env=env).stdout.split()
     if wanted:
         if wanted not in names:
             sys.exit(f"no scene {wanted}; scenes: {' '.join(names)}")
@@ -124,6 +139,9 @@ def compare(args):
         if old_error or new_error:
             problems.append(old_error or new_error)
             continue
+        broken = non_finite(scene, new_out / "audio.f32")
+        if broken:
+            problems.append(broken)
         for name in OUTPUTS:
             difference = first_difference(scene, name, old_out / name, new_out / name)
             if difference:

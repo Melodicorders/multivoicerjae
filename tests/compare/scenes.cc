@@ -1,4 +1,7 @@
-#include "scenes.h"
+// Copyright 2026 Jae
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "tests/compare/scenes.h"
 
 #include <cmath>
 #include <cstdint>
@@ -6,6 +9,9 @@
 #include <initializer_list>
 #include <limits>
 #include <string>
+#include <vector>
+
+#include "tests/compare/player.h"
 
 namespace {
 
@@ -589,7 +595,7 @@ void Put(std::string& out, T value) {
 }
 
 // A pad track as version 1 or 3 wrote it: one clicked catch and its release.
-std::string OldPadTrack(int version) {
+std::string OldPadTrack(int version, bool automatic = false) {
   const bool first = version == 1;
   const int length = 4000, periods = 10, voices = 2;
   std::string out = first ? "MVP1" : "MVP3";
@@ -614,8 +620,13 @@ std::string OldPadTrack(int version) {
     for (int32_t x : {1, 2, 1 | 2 | 1 << 2}) Put(out, x);
   }
   for (int k = 0; k < voices; ++k) {
-    for (int32_t x : {60 + 4 * k, 0, 1, k ? -1 : 1, k + 1, 0}) Put(out, x);
-    if (!first) Put<int32_t>(out, 0);
+    // key, unison, copies, side, group, just lead
+    const int copy = automatic ? k : 0, copies = automatic ? voices : 1;
+    const int group = automatic ? 1 : k + 1;
+    for (int32_t x : {60 + 4 * k, copy, copies, k ? -1 : 1, group, 0}) {
+      Put(out, x);
+    }
+    if (!first) Put<int32_t>(out, automatic);  // a fixed (automatic) voice
     const float g[8] = {1, 60.0f + 4 * k, 0, 0.001f, 1, 0.5f, 0, 0};
     for (int i = 0; i < (first ? 7 : 8); ++i) Put(out, g[i]);
   }
@@ -662,6 +673,40 @@ void SavedData(Player& p) {
   for (int version : {1, 3}) {
     LoadAndPlay(p, {Encode(OldPadTrack(version)), "-"}, 1.6);
   }
+
+  // A pad of automatic voices alone, as versions before 0.0.1 caught it: held,
+  // and then made to follow the keys.
+  LoadAndPlay(p, {Encode(OldPadTrack(3, true)), "-"}, 1.6);
+  p.Play(0.29, false);
+  p.Sing(57, 0.4);
+  Down(p, {62, 65});
+  p.SetByHost("padnotes", 1);
+  p.Sing(57, 0.5);
+  Up(p, {62, 65});
+  p.SetByHost("padnotes", 0);
+  p.Stop();
+  p.Save();
+  p.SetByHost("padnotes", 1);  // loaded while following the keys
+  Down(p, {62, 65});
+  LoadAndPlay(p, {real.pads, "-"}, 0.6);  // no song memory to say no
+  Up(p, {62, 65});
+  p.SetByHost("padnotes", 0);
+
+  // Saving in the middle of a recording, and pads that stop following the keys
+  // while one is being recorded.
+  p.Play(20, true);
+  p.SetByHost("padnotes", 1);
+  Down(p, {60, 64});
+  p.TurnInWindow("width", 40);
+  p.Click(1);
+  p.Sing(57, 0.5);
+  p.Save();
+  p.SetByHost("padnotes", 0);
+  p.Sing(57, 0.3);
+  p.Click(2);
+  Up(p, {60, 64});
+  p.Stop();
+  p.Save();
 
   const std::string pads = Decode(real.pads), moves = Decode(real.moves);
   for (int i = 0; i < 50; ++i) {  // cut short
@@ -807,6 +852,143 @@ void Parameters(Player& p) {
   p.Save();
 }
 
+// A project played back by the host itself: the pedal and the keys come again,
+// and what the pad track mirrored is rung again, or lapses if its note is gone.
+void Mirrored(Player& p) {
+  p.SetByHost("iv1on", 1);
+  const auto take = [&p](bool record, bool pedal, bool chord_edited) {
+    p.Restart();
+    p.Play(0, record);
+    Down(p, {60, 64});
+    if (chord_edited) p.NoteOn(67);
+    p.Sing(57, 0.3);
+    if (pedal) p.Control(64, 127);
+    p.Sing(57, 0.8);
+    if (pedal) p.Control(64, 0);
+    p.Sing(57, 0.4);
+    p.SetByHost("sustain", 1);
+    p.Sing(57, 0.6);
+    p.SetByHost("sustain", 0);
+    Up(p, {60, 64});
+    if (chord_edited) p.NoteOff(67);
+    p.Sing(57, 0.4);
+    p.Stop();
+    p.Silence(0.1);
+    p.Save();
+  };
+  take(false, true, false);   // filed as the host's
+  take(false, true, false);   // the very pad again
+  take(false, true, true);    // the chord was edited: caught anew
+  take(false, false, false);  // the pedal was deleted from the clip
+  take(true, true, false);    // recorded: filed as clicks
+  take(false, true, false);   // the host plays it back by itself after all
+  p.Play(0.5, false);         // start in the middle of the pedal
+  p.Control(64, 127);
+  p.Sing(57, 0.5);
+  p.Control(64, 0);
+  p.Sing(57, 0.3);
+}
+
+// A catch pressed where there is nothing clean to catch yet.
+void LateVowel(Player& p) {
+  Down(p, {60, 64});
+  p.Silence(0.5);
+  p.Sing(57, 0.05);  // pressed on a blip
+  p.Click(1);
+  p.Silence(0.5);
+  p.Sing(57, 0.6);
+  Up(p, {60, 64});
+  p.Silence(0.6);
+  p.Click(4);  // no key down, but the pad still has its own
+  p.Silence(0.2);
+  p.Sing(59, 0.7);
+  p.Click(2);
+  p.Silence(0.3);
+  p.Sing(55, 0.03);
+  p.Click(1);  // armed, and abandoned
+  p.Sing(55, 0.02);
+  p.Silence(0.3);
+  p.Click(2);
+  p.SetByHost("iv1on", 1);
+  p.SetByHost("iv1delay", 300);
+  p.SetByHost("iv1copies", 2);
+  p.Play(0, false);
+  Down(p, {60, 64});
+  p.Sing(57, 0.6);
+  p.SetByHost("iv1delay", 100);
+  p.Sing(57, 0.001);
+  p.Play(4, false);  // a jump while the delay is still moving
+  p.Sing(57, 0.5);
+  p.Click(1);
+  p.Sing(57, 0.5);
+  p.Silence(0.3);
+  p.Save();
+}
+
+// Both tracks filled to the brim.
+void Limits(Player& p) {
+  p.SetBlockSize(256);
+  p.SetByHost("iv1on", 1);
+  p.SetByHost("padlen", p.Minimum("padlen"));
+  // more caught pads than there are places for them
+  p.Play(0, true);
+  Down(p, {60, 64});
+  for (int i = 0; i < 104; ++i) {
+    p.Click(i % 2 ? 2 : 1);
+    p.Sing(57 + i % 5, i % 2 ? 0.03 : 0.3);
+  }
+  for (int i = 0; i < 104; ++i) {
+    p.Click(4);
+    p.Sing(57, 0.25);
+  }
+  p.Click(2);
+  Up(p, {60, 64});
+  p.Silence(0.1);
+  // more events than the pad track holds
+  p.SetBlockSize(64);
+  for (int i = 0; i < 90; ++i) {
+    p.NoteOn(23);
+    for (int k = 0; k < 16; ++k) p.NoteOn(55 + (i + k) % 20);
+    p.NoteOff(23);
+    p.Silence(0.001);
+  }
+  p.Stop();
+  p.Silence(0.1);
+  p.Save();
+  // more separate recordings than the song memory tells apart
+  for (int i = 0; i < 1100; ++i) {
+    p.Play(20 + i * 0.5 + (i % 7) * 0.01, true);
+    p.TurnInWindow("width", i % 100);
+    p.Silence(0.001);
+    p.Stop();
+    p.Silence(0.001);
+  }
+  p.Save();
+  // more changes than it holds
+  p.SetBlockSize(256);
+  p.Play(1000, true);
+  for (int i = 0; i < 3200; ++i) {
+    for (int k = 0; k < p.NumParameters(); ++k) {
+      const std::string name = p.Symbol(k);
+      const char* symbol = name.c_str();
+      if (name == "sustain" || name == "padagain" || name == "transpose") {
+        continue;
+      }
+      p.TurnInWindow(symbol,
+                     (i + k) % 2 ? p.Maximum(symbol) : p.Default(symbol));
+    }
+    p.Silence(0.001);
+  }
+  p.Stop();
+  p.Silence(0.1);
+  p.Save();
+  p.Play(1001, false);
+  p.TurnInWindow("width", 33);  // a turn where the memory is full
+  p.Sing(57, 0.3);
+  p.Stop();
+  p.Save();
+}
+
 }  // namespace
 
 const std::vector<Scene>& AllScenes() {
@@ -829,6 +1011,9 @@ const std::vector<Scene>& AllScenes() {
       {"rates", 96000, Rates},
       {"rough_input", 48000, RoughInput},
       {"parameters", 48000, Parameters},
+      {"mirrored", 48000, Mirrored},
+      {"late_vowel", 48000, LateVowel},
+      {"limits", 48000, Limits},
   };
   return scenes;
 }

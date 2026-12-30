@@ -1,3 +1,6 @@
+// Copyright 2026 Jae
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Plays one scene into the plugin as a host would, and writes down everything
 // that comes out.
 #ifndef MULTIVOICER_TESTS_COMPARE_PLAYER_H_

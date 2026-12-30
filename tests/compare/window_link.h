@@ -1,3 +1,6 @@
+// Copyright 2026 Jae
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // The only test code that reaches into the plugin: what the window sends it and
 // reads from it does not pass through the host interface.
 #ifndef MULTIVOICER_TESTS_COMPARE_WINDOW_LINK_H_

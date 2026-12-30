@@ -1,11 +1,19 @@
-#include "player.h"
+// Copyright 2026 Jae
+// SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "tests/compare/player.h"
+
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
-#include <cstring>
+#include <functional>
+#include <string>
+#include <vector>
 
 #include "DistrhoPluginInternal.hpp"
-#include "window_link.h"
+#include "tests/compare/window_link.h"
 
 namespace {
 
@@ -33,7 +41,7 @@ void* Announce(double sample_rate) {
 
 struct Player::Impl {
   Impl(double rate, const std::string& dir)
-      : unused(Announce(rate)),
+      : announced(Announce(rate)),
         plugin(nullptr, nullptr, nullptr, nullptr),
         window(plugin.getInstancePointer()),
         sample_rate(rate),
@@ -106,7 +114,8 @@ struct Player::Impl {
     ++blocks;
   }
 
-  void* unused;
+  // First, so that Announce() runs before the plugin is constructed.
+  void* announced;
   // mutable: DPF's getters are not const.
   mutable DISTRHO_NAMESPACE::PluginExporter plugin;
   WindowLink window;
@@ -154,6 +163,9 @@ Player::~Player() {
   for (uint32_t i = 0; i < plugin.getProgramCount(); ++i) {
     std::fprintf(file, "program %s\n", plugin.getProgramName(i).buffer());
   }
+  std::fprintf(file, "plugin %s|%s|%s|%u %ld\n", plugin.getLabel(),
+               plugin.getDescription(), plugin.getMaker(), plugin.getVersion(),
+               plugin.getUniqueId());
   std::fclose(file);
   std::fclose(impl_->audio);
   std::fclose(impl_->states);
@@ -231,7 +243,14 @@ float Player::Default(const char* symbol) const {
 }
 
 void Player::Click(int command) { impl_->window.Click(command); }
-void Player::ForgetSong() { impl_->window.ForgetSong(); }
+// As the window does it: the settings stay as they are, each posted before the
+// plugin is told to forget, or it would take values that were never sent.
+void Player::ForgetSong() {
+  for (int i = 0; i < NumParameters(); ++i) {
+    impl_->window.Turn(i, impl_->plugin.getParameterValue(i));
+  }
+  impl_->window.ForgetSong();
+}
 
 void Player::Play(double song_seconds, bool recording) {
   impl_->playing = true;

@@ -1,8 +1,12 @@
+// Copyright 2026 Jae
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // scene_player --list | scene_player <scene> <output directory>
 #include <cstdio>
 #include <cstring>
 
-#include "scenes.h"
+#include "tests/compare/player.h"
+#include "tests/compare/scenes.h"
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::strcmp(argv[1], "--list") == 0) {
