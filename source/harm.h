@@ -14,6 +14,10 @@
 #include "dsp/delay.h"
 #include "dsp/effects_strip.h"
 #include "dsp/reverb.h"
+#include "engine/audio_history.h"
+#include "engine/period_tracker.h"
+#include "engine/pitch_detector.h"
+#include "engine/random.h"
 #include "music/interval.h"
 #include "music/just_intonation.h"
 #include "music/pan_shape.h"
@@ -70,18 +74,11 @@ struct Params {
   bool padFollow = false;
 };
 struct Harm {
+  using PeriodTracker = multivoicer::PeriodTracker;
   static constexpr float MEMORY = 0.5f;  // s: a chord let go this recently is
                                          // still where the next one slides from
-  static constexpr int RB = 1 << 19, RM = RB - 1, DB = 1 << 14, DM = DB - 1,
-                       NM = 1024, MAXV = 48, MAXG = 20, WT = 2048, SL = 1 << 17,
-                       NSL = 8, FM = 720;
-  struct Mark {
-    int64_t pos;
-    double at;
-    float T, rms, sim;
-    bool v;
-  };  // at: its place, between samples; pos: the sample nearest to it. sim: how
-      // alike this period and the previous one are, 1 = identical
+  static constexpr int MAXV = 48, MAXG = 20, WT = 2048, SL = 1 << 17, NSL = 8,
+                       FM = 720;
   struct Grain {
     double c;
     float L, g, phi;
@@ -134,23 +131,14 @@ struct Harm {
   enum { Off, Armed, Catching, Ringing };
   float fs;
   Params p;
-  float buf[RB], dec[DB], win[WT + 2];
-  float dAcc, d1, d2;
+  float win[WT + 2];
   int64_t n;
-  Mark mk[NM];
-  int64_t nm;
-  float T, Tprev, clar;
-  bool voiced;
-  int hop;
-  float level;
-  float lfFast, lfSlow, dev;
+  multivoicer::PitchDetector pitch;
+  multivoicer::PeriodTracker periods;
   Layer live_, pad_;
   Slot sl[NSL];
-  bool live;
-  int good;
-  int64_t lastLive, liveStart;
-  float sus;
-  uint32_t rng, rng2; /* rng2: for copies of automatic voices, so that neither
+  multivoicer::Random rng{12345},
+      rng2{54321}; /* rng2: for copies of automatic voices, so that neither
                          the others nor a ringing pad hear the count change */
   Voice ld;
   Voice iv[18]; /* voice i's copy c is i+6c */
@@ -245,15 +233,10 @@ struct Harm {
   uint32_t catches;
   float padAt, padDir, padWob;
   int leadRoot, leadThird;  // the triad the singer is tuned to
-  int TMIN, TMAX;
-  long detects;
-  int DEC;
-  float dk, r44;  // DEC: decimation of the coarse pitch search, chosen so its
-                  // rate stays near 11 kHz; r44: 44100/fs
+  float r44;                // 44100/fs
+  // The 2 MB of sound comes last: in between, it slows the rest down by 3%.
+  multivoicer::AudioHistory history;
   Harm(float fs_) : fs(std::clamp(fs_, 8000.f, 384000.f)) {
-    DEC = 1;
-    while (DEC < 32 && fs / (DEC * 2) > 10500) DEC *= 2;
-    dk = 1 - std::exp(-2 * (float)M_PI * 2707 / fs);
     r44 = 44100 / fs;
     for (auto& e : echo) e.Prepare(fs);
     room_.Prepare(fs);
@@ -261,31 +244,19 @@ struct Harm {
     reset();
   }
   void reset() {
-    std::memset(buf, 0, sizeof buf);
-    std::memset(dec, 0, sizeof dec);
+    history.Prepare(fs);
     std::memset((void*)&live_, 0, sizeof live_);
     std::memset((void*)&pad_, 0, sizeof pad_);
     std::memset(sl, 0, sizeof sl);
     std::memset((void*)&ld, 0, sizeof ld);
     std::memset((void*)iv, 0, sizeof iv);
-    std::memset(mk, 0, sizeof mk);
     for (int i = 0; i < WT + 2; i++)
       win[i] = 0.5f * (1 + std::cos(M_PI * std::min(i, WT) / (double)WT));
-    dAcc = d1 = d2 = 0;
     n = 0;
-    nm = 0;
-    T = Tprev = fs / 200;
-    clar = 0;
-    voiced = false;
-    hop = std::max(1, (int)(fs * 0.0025f / DEC)) * DEC;
-    level = 0;
-    lfFast = lfSlow = 0;
-    dev = 0;
-    live = false;
-    good = 0;
-    sus = 0;
-    rng = 12345;
-    rng2 = 54321;
+    pitch.Prepare(fs, history.coarse_step());
+    periods.Prepare(fs);
+    rng = multivoicer::Random(12345);
+    rng2 = multivoicer::Random(54321);
     inC.Prepare(fs, 1);
     for (multivoicer::EffectsStrip* c :
          {&chordC, &harmC, &caughtC, &caughtH, &padC, &padS})
@@ -319,8 +290,6 @@ struct Harm {
     hush();
     std::memset(phys, 0, sizeof phys);
     grpN = 0;
-    lastLive = -1000000;
-    liveStart = 0;
     bend = bendT = ref = 0;
     gLead = 0;
     for (Layer* y : {&live_, &pad_}) {
@@ -354,12 +323,6 @@ struct Harm {
       p = now;
     } /* as in a new engine, whatever is set, or a second export would differ
          from the first at its first catch */
-    TMIN = (int)(fs / 900);
-    TMAX = (int)(fs / 75);
-    detects = 0;
-    for (auto& m : mk) m.T = T;
-    mk[0].pos = 0;
-    nm = 1;
     ld.next = 0;
   }
   void hush() {
@@ -386,12 +349,9 @@ struct Harm {
     leadRoot = -1;
     for (auto& x : live_.v) x.on = false;
     std::memset(phys, 0, sizeof phys);
-    std::memset(buf, 0, sizeof buf);
-    std::memset(dec, 0, sizeof dec);
-    voiced = live = false;
-    good = 0;
-    for (auto& m : mk) m.v = false;
-    lastLive = n - (int64_t)fs;
+    history.Clear();
+    pitch.Clear();
+    periods.Clear(n);
     if (state == Catching) state = curSlot >= 0 && anyPad() ? Ringing : Armed;
   }
   bool anyPad() const {
@@ -451,215 +411,6 @@ struct Harm {
     if (p.padFollow) f.bend = bend + ref;
     return f;
   }
-  float rnd() { return rnd(rng); }
-  static float rnd(uint32_t& g) {
-    g = g * 1664525u + 1013904223u;
-    return (int32_t)g * (1.0f / 2147483648.0f);
-  }
-  // ---- period detection: normalized square difference, coarse at fs/4 then
-  // refined
-  float ncc(int64_t end, int W, int tau) const {
-    float a = 0, b = 1e-9f;
-    for (int i = 0; i < W; i++) {
-      float x = buf[(end - i) & RM], y = buf[(end - i - tau) & RM];
-      a += x * y;
-      b += x * x + y * y;
-    }
-    return 2 * a / b;
-  }
-  void detect() {
-    detects++;
-    const int64_t dn = n / DEC - 1;
-    const int lo = TMIN / DEC, hi = TMAX / DEC;
-    float x[1024];
-    const int W = hi;
-    const int L = std::min(1024, W + hi + 4);
-    for (int i = 0; i < L; i++) x[i] = dec[(dn - i) & DM];
-    float r[400];
-    float e0 = 0;
-    for (int i = 0; i < W; i++) e0 += x[i] * x[i];
-    const float rms = std::sqrt(e0 / W);
-    float best = 0;
-    for (int t = lo - 1; t <= hi + 1; t++) {
-      int w = std::min(W, std::max(t * 2, 60));
-      float a = 0, b = 1e-7f;
-      for (int i = 0; i < w; i++) {
-        a += x[i] * x[i + t];
-        b += x[i] * x[i] + x[i + t] * x[i + t];
-      }
-      r[t] = 2 * a / b;
-      if (t >= lo && r[t] > best) best = r[t];
-    }
-    level = std::max(rms, level * 0.9995f);
-    bool loud = rms > 0.0022f;
-    float on = voiced ? 0.62f : 0.80f;
-    if (best < on || !loud) {
-      voiced = false;
-      clar = best;
-      return;
-    }
-    // candidates: peaks. Prefer the shortest near-best lag; bias toward
-    // continuity
-    int pick = 0;
-    float ps = -1;
-    for (int t = lo; t <= hi; t++)
-      if (r[t] >= r[t - 1] && r[t] > r[t + 1] && r[t] > 0.8f * best) {
-        float s = r[t] - 0.03f * std::log2((float)t / lo) * 0.6f;
-        if (voiced) {
-          float d = std::fabs(std::log2(t * DEC / T));
-          s -= 0.12f * std::min(d, 1.0f);
-        }
-        if (s > ps) {
-          ps = s;
-          pick = t;
-        }
-      }
-    if (!pick) {
-      voiced = false;
-      return;
-    }
-    float rr[2 * 32 + 3];
-    int c0 = pick * DEC - DEC - 1, bi = 1;
-    for (int k = 0; k < 2 * DEC + 3; k++) {
-      int tau = c0 + k;
-      rr[k] = ncc(n - 1, std::max(tau * 2, 160), tau);
-      if (k && k < 2 * DEC + 2 && rr[k] > rr[bi]) bi = k;
-    }
-    float a = rr[bi - 1], b = rr[bi], c = rr[bi + 1], d = a - 2 * b + c;
-    float off =
-        std::fabs(d) > 1e-9f ? std::clamp(0.5f * (a - c) / d, -1.f, 1.f) : 0;
-    float Tn = c0 + bi + off;
-    bool was = voiced;
-    voiced = true;
-    clar = b;
-    Tprev = T;
-    T = was && std::fabs(std::log2(Tn / T)) < 0.12f ? 0.5f * T + 0.5f * Tn : Tn;
-    float lf = std::log2(fs / T);
-    float dt = hop / fs;
-    if (!was) {
-      lfFast = lfSlow = lf;
-    }
-    lfFast += (lf - lfFast) * (1 - std::exp(-dt / 0.008f));
-    lfSlow += (lf - lfSlow) * (1 - std::exp(-dt / 0.15f));
-    dev = 0.04f * std::tanh((lfFast - lfSlow) / 0.04f);
-  }
-  // ---- analysis epochs, kept in phase with the previous one by local
-  // correlation. They lie between samples: rounded to whole ones they creep
-  // along a dead steady voice, always the same way, and put every voice made
-  // from it out of tune the wave at p and its slope there, through a cubic
-  // B-spline. It is no exact reading, but it dulls breath nearly alike wherever
-  // p falls; the one in sum() dulls it most half way between two samples, and
-  // marks would then lock to such places as they did to whole ones
-  float tap(double p, float& d) const {
-    const int64_t i = (int64_t)std::floor(p);
-    const float f = (float)(p - i), a = buf[(i - 1) & RM], b = buf[i & RM],
-                c = buf[(i + 1) & RM], e = buf[(i + 2) & RM],
-                u = 0.5f * (c - a), v = a - 2 * b + c,
-                w = 0.5f * (e - a + 3 * (b - c));
-    d = u + f * (v + f * w);
-    return (a + 4 * b + c) * (1 / 6.f) +
-           f * (u + f * (0.5f * v + f * w * (1 / 3.f)));
-  }
-  // From near x on to where this period is most alike the one around a:
-  // Newton's steps on their correlation. Both are read between samples, so what
-  // the reading shifts depends on the fraction of each place alone and cancels
-  // from mark to mark. The bias of a parabola through the correlation would add
-  // up. Then a little towards the louder side, as far as the loudness in
-  // marks() moves the top of the correlation: without it marks drift off the
-  // pulse of a real voice. At most 0.00025 of a period, 0.43 cents while it
-  // lasts
-  double align(double a, double x, int64_t bp, int half, float P, double lo,
-               double hi) const {
-    float k = 0;
-    for (int q = 0; q < 3; q++) {
-      float uw = 0, uu = 1e-9f, dw = 0, du = 0, dd = 1e-9f, d, z;
-      for (int i = -half; i <= half - 2; i += 2) {
-        const float w = tap(a + i, z), u = tap(x + i, d);
-        uw += u * w;
-        uu += u * u;
-        dw += d * w;
-        du += d * u;
-        dd += d * d;
-      }
-      const float g = uw / uu;
-      if (g < 0.1f) break;
-      x = std::clamp(x + std::clamp((dw - g * du) / (g * dd), -1.f, 1.f), lo,
-                     hi);
-      k = dd / uu;
-    }
-    if (k <= 0) return x;
-    float env = 0.3f;
-    for (int i = -8; i <= 8; i += 2) env += std::fabs(buf[(bp + i) & RM]);
-    const float up =
-        0.02f * 0.3f * 0.5f *
-        (std::fabs(buf[(bp + 9) & RM]) - std::fabs(buf[(bp - 9) & RM])) /
-        (env * env);
-    return std::clamp(x + std::clamp(up / k, -2.5e-4f * P, 2.5e-4f * P), lo,
-                      hi);
-  }
-  void marks() {
-    Mark& m0 = mk[(nm - 1) % NM];
-    float P = voiced ? T : fs * 0.005f;
-    const int half = (int)(P * 0.5f);
-    int R = voiced ? (int)(P * 0.15f) + 1 : 0;
-    int64_t c = m0.pos + (int64_t)(P + 0.5f), bp = c;
-    if (n - 1 < c + R + std::max(half, 9)) return;
-    if (voiced) {
-      float bs = -1e9f;
-      for (int64_t j = c - R; j <= c + R; j++) {
-        float a = 0, x2 = 1e-9f;
-        for (int i = -half; i <= half; i += 2) {
-          float u = buf[(j + i) & RM];
-          a += u * buf[(m0.pos + i) & RM];
-          x2 += u * u;
-        }
-        float s = m0.v ? a / std::sqrt(x2) : 0;
-        s = m0.v ? s : std::fabs(buf[j & RM]);
-        float env = 0;
-        for (int i = -8; i <= 8; i += 2) env += std::fabs(buf[(j + i) & RM]);
-        s = m0.v ? s * (1 + 0.02f * env / (env + 0.3f)) : s;
-        if (s > bs) {
-          bs = s;
-          bp = j;
-        }
-      }
-    }
-    float e = 0;
-    int k = 0;
-    for (int i = -half; i <= half; i += 2, k++) {
-      float u = buf[(bp + i) & RM];
-      e += u * u;
-    }
-    float r = std::sqrt(e / std::max(k, 1));
-    bool ok = voiced && r > 0.07f * level;
-    float sm = 0;
-    if (ok && m0.v) {
-      float ab = 0, aa = 1e-9f, bb = 1e-9f;
-      for (int i = -half; i <= half; i += 2) {
-        const float u = buf[(bp + i) & RM], w = buf[(m0.pos + i) & RM];
-        ab += u * w;
-        aa += u * u;
-        bb += w * w;
-      }
-      sm = ab / std::sqrt(aa * bb);
-    }
-    sus = std::max(r, sus * std::exp(-P / (0.30f * fs)));
-    const double by = m0.at - m0.pos,
-                 at = voiced && m0.v ? align(m0.at, bp + by, bp, half, P,
-                                             c - R + by, c + R + by)
-                                     : (double)bp;
-    mk[nm % NM] = {(int64_t)std::llround(at), at, P, r, sm, ok};
-    nm++;
-    const bool steady = ok && r > 0.42f * sus && r > 0.12f * level;
-    good = steady ? good + 1 : 0;
-    if (!steady && live) {
-      live = false;
-      lastLive = n;
-    } else if (good >= 3 && !live) {
-      live = true;
-      liveStart = n;
-    }
-  }
   // ---- the catch. Pressing Sustain keeps the next padLenMs of vowel, the
   // chord, and every effect as set at that moment.
   //      Until that stretch is complete the pad already rings on the part of
@@ -683,18 +434,19 @@ struct Harm {
       return;
     }
     curSlot = -1;
-    pressedLive = live;
+    pressedLive = periods.is_held();
     pressAt = n;
     chordAt = -1;
     takeChord();
-    if (live) {
+    if (periods.is_held()) {
       state = Catching;
       t0 = n;
       const int s = grab(
-          std::max(n - span(), liveStart - (int64_t)(0.02f * fs)), n, 0.03f);
+          std::max(n - span(), periods.held_since() - (int64_t)(0.02f * fs)), n,
+          0.03f);
       if (s >= 0) give(s);
-    } else if (n - lastLive < (int64_t)(0.3f * fs)) {
-      const int s = grab(lastLive - span(), n, 0.04f);
+    } else if (n - periods.last_held() < (int64_t)(0.3f * fs)) {
+      const int s = grab(periods.last_held() - span(), n, 0.04f);
       if (s >= 0) {
         give(s);
         state = Ringing;
@@ -770,10 +522,10 @@ struct Harm {
         const bool first = x.slot < 0;
         x.slot = s;
         if (first) {
-          x.spot = 0.5f + 0.35f * rnd();
-          x.dir = rnd() > 0 ? 1 : -1;
+          x.spot = 0.5f + 0.35f * rng.Next();
+          x.dir = rng.Next() > 0 ? 1 : -1;
           x.next = n + 4 +
-                   (0.25f + 0.25f * rnd()) * fs /
+                   (0.25f + 0.25f * rng.Next()) * fs /
                        (440 * std::exp2((x.key - 69) / 12.f));
         }
         x.wpos = std::clamp(x.spot * (sl[s].n - 1), 0.f, (float)(sl[s].n - 1));
@@ -789,7 +541,7 @@ struct Harm {
     if (s >= 0) give(s);
   }
   void watch() {
-    if (state == Armed && live) {
+    if (state == Armed && periods.is_held()) {
       bool keys = false, kept = false;
       for (auto& x : live_.v)
         if (x.on && x.down) keys = true;
@@ -805,7 +557,8 @@ struct Harm {
       t0 = n;
     }
     if (state != Catching) return;
-    const bool ended = !live && n - lastLive > (int64_t)(0.03f * fs);
+    const bool ended =
+        !periods.is_held() && n - periods.last_held() > (int64_t)(0.03f * fs);
     if (n - t0 < span() && !ended) return;
     int s = grab(std::min(t0, n - span()), n, 0.045f);
     if (s < 0 && pressedLive)
@@ -819,24 +572,30 @@ struct Harm {
   // Strict first, then more forgiving, so a steady vowel is taken clean and a
   // rough one is still taken.
   int grab(int64_t a, int64_t b, float need) {
-    a = std::max({a, n - RB + 4096, (int64_t)1});
+    a = std::max(
+        {a, n - multivoicer::AudioHistory::kSamples + 4096, (int64_t)1});
     static const float Q[6] = {0.95f, 0.92f, 0.88f, 0.82f, 0.74f, 0.62f},
                        D[6] = {0.03f, 0.035f, 0.045f, 0.06f, 0.08f, 0.12f};
-    const int64_t lo = std::max<int64_t>(2, nm - NM + 2);
+    const int64_t lo =
+        std::max<int64_t>(2, periods.count() - PeriodTracker::kPeriods + 2);
     int64_t bh = -1, bl = 0, bs = 0;
     for (int q = 0; q < 6; q++) {
       const int64_t want =
           (int64_t)(q < 3 ? std::max(need * fs, 0.45f * (b - a)) : need * fs);
       bs = 0;
-      int64_t i = nm - 1;
-      while (i > lo && mk[i % NM].pos + (int64_t)(1.8f * mk[i % NM].T) + 4 >= n)
+      int64_t i = periods.count() - 1;
+      while (i > lo && periods.period(i).sample +
+                               (int64_t)(1.8f * periods.period(i).length) + 4 >=
+                           n)
         i--;
-      while (i > lo && mk[i % NM].pos >= a) {
+      while (i > lo && periods.period(i).sample >= a) {
         auto ok = [&](int64_t k) {
-          const Mark &m = mk[k % NM], &w = mk[(k - 1) % NM];
-          return k > lo && m.v && w.v && m.pos >= a && m.sim > Q[q] &&
-                 std::fabs(m.T / w.T - 1) < D[q] &&
-                 m.rms > (q < 4 ? 0.12f : 0.07f) * level;
+          const PeriodTracker::Period &m = periods.period(k),
+                                      &w = periods.period(k - 1);
+          return k > lo && m.voiced && w.voiced && m.sample >= a &&
+                 m.similarity > Q[q] &&
+                 std::fabs(m.length / w.length - 1) < D[q] &&
+                 m.rms > (q < 4 ? 0.12f : 0.07f) * pitch.level();
         };
         if (!ok(i)) {
           i--;
@@ -844,7 +603,7 @@ struct Harm {
         }
         int64_t j = i;
         while (ok(j) && i - j < FM - 1) j--;
-        const int64_t d = mk[i % NM].pos - mk[j % NM].pos;
+        const int64_t d = periods.period(i).sample - periods.period(j).sample;
         if (d > bs) {
           bs = d;
           bh = i;
@@ -857,41 +616,44 @@ struct Harm {
     }
     if (bh < 0) return -1;
     float mx = 0;
-    for (int64_t k = bl; k <= bh; k++) mx = std::max(mx, mk[k % NM].rms);
-    while (bh - bl > 5 && mk[bh % NM].rms < 0.35f * mx) bh--;
-    while (bh - bl > 5 && mk[bl % NM].rms < 0.35f * mx) bl++;
+    for (int64_t k = bl; k <= bh; k++) mx = std::max(mx, periods.period(k).rms);
+    while (bh - bl > 5 && periods.period(bh).rms < 0.35f * mx) bh--;
+    while (bh - bl > 5 && periods.period(bl).rms < 0.35f * mx) bl++;
     if (bh - bl > 12) {
       bh--;
       bl++;
     }
     const int s = freeSlot();
     Slot& S = sl[s];
-    const int64_t base = mk[bl % NM].pos - (int64_t)(1.8f * mk[bl % NM].T) - 8,
-                  end = mk[bh % NM].pos + (int64_t)(1.8f * mk[bh % NM].T) + 8;
+    const int64_t base = periods.period(bl).sample -
+                         (int64_t)(1.8f * periods.period(bl).length) - 8,
+                  end = periods.period(bh).sample +
+                        (int64_t)(1.8f * periods.period(bh).length) + 8;
     S.len = (int)std::min<int64_t>(end - base, SL);
     float tot = 0;
     int c = 0;
     float tmp[FM];
     for (int64_t k = bl; k <= bh && c < FM; k++) {
-      const Mark& m = mk[k % NM];
-      const float at = (float)(m.at - base);
-      if (at + 1.8f * m.T + 4 > S.len) break;
+      const PeriodTracker::Period& m = periods.period(k);
+      const float at = (float)(m.place - base);
+      if (at + 1.8f * m.length + 4 > S.len) break;
       S.at[c] = at;
-      S.T[c] = m.T;
+      S.T[c] = m.length;
       S.g[c] = m.rms;
       tot += m.rms;
-      tmp[c] = m.T;
+      tmp[c] = m.length;
       c++;
     }
     if (c < 4) return -1;
     S.n = c;
     std::nth_element(tmp, tmp + c / 2, tmp + c);
-    const float med = tmp[c / 2], tgt = std::max(tot / c, 0.35f * level);
+    const float med = tmp[c / 2],
+                tgt = std::max(tot / c, 0.35f * pitch.level());
     for (int k = 0; k < c; k++) {
       S.g[k] = tgt / std::max(S.g[k], 1e-6f);
       S.dev[k] = std::clamp(std::log2(med / S.T[k]), -0.06f, 0.06f);
     }
-    for (int k = 0; k < S.len; k++) S.buf[k] = buf[(base + k) & RM];
+    for (int k = 0; k < S.len; k++) S.buf[k] = history.At(base + k);
     return s;
   }
   int freeSlot() {
@@ -1112,19 +874,19 @@ struct Harm {
     x.uni = u;
     x.U = U;
     x.sign = 1;
-    x.late = u == 0 ? 0 : (u == 1 ? 0.012f : 0.021f) + 0.003f * rnd();
+    x.late = u == 0 ? 0 : (u == 1 ? 0.012f : 0.021f) + 0.003f * rng.Next();
     x.pos = U > 1 ? 2.0f * u / (U - 1) - 1 : 0;
     x.lim = -1;
-    x.rf = 0.012f * rnd();
-    x.spot = 0.5f + 0.35f * rnd();
-    x.dir = rnd() > 0 ? 1 : -1;
+    x.rf = 0.012f * rng.Next();
+    x.spot = 0.5f + 0.35f * rng.Next();
+    x.dir = rng.Next() > 0 ? 1 : -1;
     x.next =
         n + 4 +
-        (0.25f + 0.25f * rnd()) * fs /
+        (0.25f + 0.25f * rng.Next()) * fs /
             (440 * std::exp2((key - 69) /
                              12.f)); /* up to half a period: glottal pulses of a
                                         chord should not all land together */
-    x.glideK = 1 + 0.12f * rnd();
+    x.glideK = 1 + 0.12f * rng.Next();
     x.vel = 1;
     x.relMul = 1;
     x.asg = n;
@@ -1596,19 +1358,21 @@ struct Harm {
   // one at the centre. So the second and third sing 9 to 26 ms late, as people
   // do
   void emitLive(Voice& x, float lt, float phi, bool lead) {
-    auto i = nm - 1;
+    auto i = periods.count() - 1;
     if (x.late > 0) {
       const int64_t to = n - (int64_t)(x.late * fs);
-      for (int k = 0;
-           k < NM / 2 && i > nm - NM / 2 && i > 0 && mk[i % NM].pos > to; k++)
+      for (int k = 0; k < PeriodTracker::kPeriods / 2 &&
+                      i > periods.count() - PeriodTracker::kPeriods / 2 &&
+                      i > 0 && periods.period(i).sample > to;
+           k++)
         i--;
     }
-    const Mark& m = mk[i % NM];
-    const float Ts = m.T, Tout = m.v ? fs / std::exp2(lt) : Ts;
+    const PeriodTracker::Period& m = periods.period(i);
+    const float Ts = m.length, Tout = m.voiced ? fs / std::exp2(lt) : Ts;
     const float gg =
-        m.v ? std::sqrt(std::min(Tout / Ts, 2.5f)) : (lead ? 1.f : 0.f);
+        m.voiced ? std::sqrt(std::min(Tout / Ts, 2.5f)) : (lead ? 1.f : 0.f);
     if (Grain* g = room(x))
-      *g = {(double)x.next + Ts, Ts, gg, phi, m.at, -1, true};
+      *g = {(double)x.next + Ts, Ts, gg, phi, m.place, -1, true};
     advance(x, Tout);
   }
   // the pad scans its vowel back and forth. Motion sets how much of it, how
@@ -1621,7 +1385,7 @@ struct Harm {
     lt += follow * m * (S.dev[x.walk] * (1 - x.jk) + padWob * x.jk);
     const float Tout = fs / std::exp2(lt);
     if (hi - lo > 1) {
-      if (rnd() > 0.985f) x.dir = -x.dir;
+      if (rng.Next() > 0.985f) x.dir = -x.dir;
       if (x.wpos <= lo) x.dir = 1;
       if (x.wpos >= hi) x.dir = -1;
       x.wpos += x.dir * (0.25f + 0.5f * m) * std::min(1.f, Tout / S.T[x.walk]);
@@ -1682,10 +1446,10 @@ struct Harm {
         float f = (float)(sp - si);
         float a, b, c, e;
         if (g.slot < 0) {
-          a = buf[(si - 1) & RM];
-          b = buf[si & RM];
-          c = buf[(si + 1) & RM];
-          e = buf[(si + 2) & RM];
+          a = history.At(si - 1);
+          b = history.At(si);
+          c = history.At(si + 1);
+          e = history.At(si + 2);
         } else {
           const Slot& S = sl[g.slot];
           int q = (int)si;
@@ -1777,7 +1541,7 @@ struct Harm {
       q.p1 += q.gk * (q.tgt - q.p1);
       q.p2 += q.gk * (q.p1 - q.p2);
       if ((n & 63) == 0)
-        q.drift += -q.drift * (64 / fs) / 0.35f + 0.12f * rnd();
+        q.drift += -q.drift * (64 / fs) / 0.35f + 0.12f * rng.Next();
       if (n >= q.next) {
         const float cents = f.drift * q.drift * (1 - q.jk) +
                             q.jc; /* independent drift is what makes voices
@@ -1791,7 +1555,7 @@ struct Harm {
         if (pad)
           emitPad(q, lt, phi, f.follow);
         else
-          emitLive(q, lt + f.follow * dev, phi, false);
+          emitLive(q, lt + f.follow * pitch.vibrato_octaves(), phi, false);
       }
       q.env += (q.down ? k.a : std::min(1.f, k.r * q.relMul)) *
                ((q.down ? 1.f : 0.f) - q.env);
@@ -1835,7 +1599,7 @@ struct Harm {
         for (int j = i; j < 18; j += 6) {
           Voice& q = iv[j];
           if (seat[j]) {
-            if (!q.on && (n & 63) == 0) rnd(j < 6 ? rng : rng2);
+            if (!q.on && (n & 63) == 0) (j < 6 ? rng : rng2).Next();
             shade[j] +=
                 (listed[j] ? k.a : k.r) * ((listed[j] ? 1.f : 0.f) - shade[j]);
             if (!listed[j] && shade[j] < 1e-4f) seat[j] = false;
@@ -1854,8 +1618,8 @@ struct Harm {
                 false);
           }
           if ((n & 63) == 0)
-            q.drift +=
-                -q.drift * (64 / fs) / 0.35f + 0.12f * rnd(j < 6 ? rng : rng2);
+            q.drift += -q.drift * (64 / fs) / 0.35f +
+                       0.12f * (j < 6 ? rng : rng2).Next();
           q.env += (q.down ? k.a : k.r) * ((q.down ? 1.f : 0.f) - q.env);
           if (!q.down && q.env < 1e-4f)
             q.on = false;
@@ -2047,10 +1811,11 @@ struct Harm {
     const bool fresh = !sung;
     float vib = 0;
     const float ref = R ? this->ref : 0.f,
-                st = 69 + 12 * (std::log2(fs / T) - std::log2(440.f));
+                st = 69 +
+                     12 * (std::log2(fs / pitch.period()) - std::log2(440.f));
     const float kt =
         1 - std::exp(-16 / (std::max(p.tuneMs, 1.f) * 0.001f * fs));
-    if (voiced) {
+    if (pitch.voiced()) {
       int m = p.scaleMask;
       if (p.tuneKeys) {
         int h = 0;
@@ -2090,13 +1855,13 @@ struct Harm {
     } else {
       corr += kt * (0 - corr);
       wob = 0;
-      if (n - lastLive > (int64_t)(0.05f * fs)) sung = false;
+      if (n - periods.last_held() > (int64_t)(0.05f * fs)) sung = false;
     }
     leadOut = st + (p.tuneLead ? corr + wob : 0);
     // Quantize: the note itself, with the singer's vibrato, as deep as a
     // chord's voice has it, in place of a line parallel to the singer's. The
-    // chord's own measure of it (dev) takes a leap for a wobble and needs 0.4 s
-    // to settle; the slow line starts anew with each note. It glides there with
+    // chord's own measure of it (vibrato_octaves) takes a leap for a wobble and
+    // needs 0.4 s to settle; the slow line starts anew with each note. It glides there with
     // a time constant of 3 ms, within 10 cents in 15 ms after a leap. ivD
     // follows, so that switching off starts from here
     if (p.quantize) {
@@ -2212,17 +1977,10 @@ struct Harm {
       float m = x[i], m2 = m;
       hear(0, m, m);
       inC.Process(m, m2, m);
-      buf[n & RM] = m;
-      d1 += dk * (m - d1);
-      d2 += dk * (d1 - d2);
-      dAcc += d2;
-      if ((n + 1) % DEC == 0) {
-        dec[(n / DEC) & DM] = dAcc / DEC;
-        dAcc = 0;
-      }
-      n++;
-      if (n % hop == 0 && n > 4 * TMAX) detect();
-      marks();
+      history.Write(m);
+      n = history.end();
+      pitch.Update(history);
+      periods.Update(history, pitch);
       if (state != Off) {
         const uint32_t c = catches;
         lateChord();
