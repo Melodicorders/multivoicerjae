@@ -13,7 +13,25 @@ See [Build from source](README.md#build-from-source).
 
 ## Testing
 
-There are no unit tests yet. For a change that must not alter the sound, run the
+Run the unit tests, which also run on every pull request:
+
+```sh
+cmake -B build -DMULTIVOICER_TESTS=ON
+cmake --build build --config Release --target unit_tests --parallel
+ctest --test-dir build -C Release --output-on-failure
+```
+
+`gate_test.cc` beside `gate.h` tests that class; what concerns every effect is in
+`tests/robustness_test.cc`. New or changed code in `source/dsp/` and
+`source/music/` comes with a test:
+
+- Each behaviour is tested in one place. `EffectsStrip` has tests for what it adds
+  to its stages, not for the stages again.
+- Tests share no objects and pass in any order.
+- See a new test fail before you trust it: break the code it is about.
+- Compare exactly only within one run; compilers round differently.
+
+For a change that must not alter the sound, also run the
 [comparison check](#changing-code-without-changing-the-sound). Before opening a
 pull request, load the plugin in a DAW and check that:
 

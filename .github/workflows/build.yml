@@ -11,6 +11,29 @@ permissions:
   contents: write # needed to attach the zip to a release
 
 jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure
+        run: cmake -B build -DMULTIVOICER_TESTS=ON
+      - name: Build
+        run: cmake --build build --config Release --target unit_tests --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+      - name: Test for memory errors and undefined behaviour
+        if: runner.os == 'macOS'
+        run: |
+          cmake -B build-sanitize -DMULTIVOICER_TESTS=ON -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
+          cmake --build build-sanitize --target unit_tests --parallel
+          ctest --test-dir build-sanitize --output-on-failure --no-tests=error
+
   windows:
     runs-on: windows-latest
     steps:
