@@ -7,6 +7,8 @@
 #ifndef MULTIVOICER_MUSIC_JUST_INTONATION_H_
 #define MULTIVOICER_MUSIC_JUST_INTONATION_H_
 
+#include "music/scale.h"
+
 namespace multivoicer {
 
 // The triad's third, in semitones above the root.
@@ -22,6 +24,25 @@ inline float CentsFromEqual(int semitones_above_root, Third third) {
   }
   return semitones_above_root == 7 ? 1.9550f  // 3/2: 1200 log2(3/2) - 700
                                    : 0.f;
+}
+
+struct Triad {
+  int root = -1;  // the pitch class, 0 to 11 from C, or -1 for no triad
+  Third third = Third::kNone;
+};
+
+// Returns whether a note is one of the triad's three.
+inline bool IsInTriad(int note, const Triad& triad) {
+  if (triad.root < 0) return false;
+  const int above = PitchClass(note - triad.root);
+  return above == 0 || above == 7 || above == static_cast<int>(triad.third);
+}
+
+// Returns how far a note lies from equal temperament in tune with the triad; 0
+// for notes that are not in it.
+inline float SemitonesFromEqual(int note, const Triad& triad) {
+  if (!IsInTriad(note, triad)) return 0;
+  return CentsFromEqual(PitchClass(note - triad.root), triad.third) * 0.01f;
 }
 
 }  // namespace multivoicer

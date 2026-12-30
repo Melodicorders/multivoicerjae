@@ -10,11 +10,6 @@
 
 namespace multivoicer {
 
-struct Triad {
-  int root = -1;  // the pitch class, 0 to 11 from C, or -1 for no triad
-  Third third = Third::kNone;
-};
-
 // The keys a chord is judged by.
 class HeldKeys {
  public:

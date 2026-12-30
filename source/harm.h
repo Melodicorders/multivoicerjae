@@ -18,6 +18,7 @@
 #include "engine/grain_player.h"
 #include "engine/just_tuner.h"
 #include "engine/period_tracker.h"
+#include "engine/pitch_corrector.h"
 #include "engine/pitch_detector.h"
 #include "engine/random.h"
 #include "engine/voice.h"
@@ -180,18 +181,15 @@ struct Harm {
   bool roomOn;
   float padG, peak[5]; /* loudest sample since the window last looked:
                           microphone, singer, chord, harmonizer, pad */
-  int note, ivNote, lastU;
-  int64_t since, ivSince;
-  float slow, line_[256], corr, wob, leadOut, ivD[6], ivAt[6], tw;
-  bool sung, choir;
-  int lineN, lineAt;
-  int64_t lineT;
-  double lineSum;
+  multivoicer::PitchCorrector corrector;
+  int lastU;
+  float ivD[6], ivAt[6], tw;
+  bool choir;
   uint8_t phys[128]; /* how many times each key is down: overlapping repeats in
                         a clip count twice */
   float bend, bendT, gLead,
       ref; /* ref: semitones refHz lies above 440, gliding. Keys, notes and
-              scales count from refHz; pitches (slow, leadOut, a key + its bend)
+              scales count from refHz; pitches (the singer's, a key + its bend)
               from 440. ivAt: the pitch each interval voice is asked to sing
               now, without its drift */
   bool sustain, padOpen, pressedLive;
@@ -200,8 +198,8 @@ struct Harm {
   Fx caught;
   uint32_t catches;
   float padAt, padDir, padWob;
-  int leadRoot, leadThird;  // the triad the singer is tuned to
-  float r44;                // 44100/fs
+  multivoicer::Triad leadTriad;  // the triad the singer is tuned to
+  float r44;                     // 44100/fs
   // The 2 MB of sound comes last: in between, it slows the rest down by 3%.
   multivoicer::AudioHistory history;
   Harm(float fs_) : fs(std::clamp(fs_, 8000.f, 384000.f)) {
@@ -232,18 +230,10 @@ struct Harm {
     wetG[0] = wetG[1] = 0;
     padG = 1;
     for (auto& v : peak) v = 0;
-    note = ivNote = 60;
+    corrector.Prepare(fs);
     lastU = effU();
     choir = p.pan.mode == multivoicer::PanMode::kChoir;
-    since = ivSince = 0;
-    slow = 69;
-    lineN = lineAt = 0;
-    lineT = 0;
-    lineSum = 0;
-    corr = wob = 0;
     tw = 0;
-    leadOut = 69;
-    sung = false;
     for (auto& d : ivD) d = 0;
     for (auto& d : ivAt) d = 69;
     for (auto& d : seat) d = false;
@@ -269,8 +259,7 @@ struct Harm {
     pressAt = -1;
     chordAt = -1;
     catches = 0;
-    leadRoot = -1;
-    leadThird = 4;
+    leadTriad = {-1, multivoicer::Third::kMajor};
     padAt = 0;
     padDir = 1;
     padWob = 0;
@@ -304,7 +293,7 @@ struct Harm {
     empty();
     live_.group.tuner().ForgetTriad();
     live_.group.tuner().CancelJudgement();
-    leadRoot = -1;
+    leadTriad.root = -1;
     for (auto& x : live_.group) x.is_on = false;
     std::memset(phys, 0, sizeof phys);
     history.Clear();
@@ -1181,42 +1170,16 @@ struct Harm {
     const float m = std::max(std::fabs(a), std::fabs(b));
     if (m > peak[i]) peak[i] = m;
   }
-  // ---- the singer's note. Pitch splits into a slow line and the wobble on it
-  // (as Melodyne splits centre and modulation, but causally, so the split needs
-  // 0.12 s of a note
-  //      before it can be trusted, and fades in). The line is pulled to the
-  //      target; the wobble is scaled on its own. A note in hand is let go only
-  //      when the next is nearer by 'hold'
-  int nearest(int mask, float st, int cur, bool triadToo, float& at) const {
-    float b = 99;
-    int bq = (int)std::lround(st);
-    at = st;
-    for (int o = (int)st - 6; o <= (int)st + 7; o++) {
-      const int a = leadRoot < 0 || !triadToo ? -1 : over(o, leadRoot);
-      if (multivoicer::IsInScale(mask, o) || a == 0 || a == 7 ||
-          (a > 0 && a == leadThird)) {
-        const float w = o + (a < 0 ? 0
-                                   : multivoicer::CentsFromEqual(
-                                         a, static_cast<multivoicer::Third>(
-                                                leadThird)) *
-                                         0.01f),
-                    d = std::fabs(w - st) - (o == cur ? p.hold : 0);
-        if (d < b) {
-          b = d;
-          bq = o;
-          at = w;
-        }
-      }
-    }
-    return bq;
-  }
   bool in(int o) const { return multivoicer::IsInScale(p.scaleMask, o); }
   bool seven() const { return multivoicer::NumNotes(p.scaleMask) == 7; }
   int ivTarget(int i) const {
-    const int s = p.iv[i].semis,
-              at = p.quantize && p.tuneLead
-                       ? note
-                       : ivNote; /* quantized, it stands on the note the singer
+    const int
+        s = p.iv[i].semis,
+        at =
+            p.quantize && p.tuneLead
+                ? corrector.note()
+                : corrector
+                      .scale_note(); /* quantized, it stands on the note the singer
                                     is moved to */
     if (!p.diatonic || !s) return at + s;
     const int d = s < 0 ? -1 : 1;
@@ -1233,95 +1196,28 @@ struct Harm {
     }
     return at + s;
   }  // the nearest note of the scale, the one nearer the singer if two are
-  bool inTriad(int o) const {
-    const int a = leadRoot < 0 ? -1 : over(o, leadRoot);
-    return a == 0 || a == 7 || (a > 0 && a == leadThird);
-  }  // a note of the just triad the keys hold: a quantized voice there is
-  // tuned, and stops drifting, as a key is
-  // the slow line: the mean pitch of the last 0.18 s of the note, one point per
-  // ms. A window one vibrato period long is blind to the vibrato (its first
-  // zero is at 5.6 Hz)
-  void lineStart(float st) {
-    lineN = lineAt = 0;
-    lineSum = 0;
-    lineT = 0;
-    lineAdd(st);
-  }
-  void lineAdd(float st) {
-    if (lineN && n - lineT < (int64_t)(0.001f * fs)) return;
-    lineT = n;
-    if (lineN == 180)
-      lineSum -= line_[(lineAt - 180) & 255];
-    else
-      lineN++;
-    line_[lineAt & 255] = st;
-    lineSum += st;
-    if (((++lineAt) & 255) == 0) {
-      lineSum = 0;
-      for (int i = 1; i <= lineN; i++) lineSum += line_[(lineAt - i) & 255];
+  multivoicer::CorrectionSettings correction() const {
+    int mask = p.scaleMask;
+    if (p.tuneKeys) {
+      int held = 0;
+      for (int k = 0; k < 128; k++)
+        if (phys[k]) held |= 1 << (k % 12);
+      if (held) mask = held;
     }
-    slow = (float)(lineSum / lineN);
+    return {p.tuneLead, mask,      p.scaleMask, p.tuneMs,
+            p.amount,   p.vibrato, p.hold};
   }
-  // At 440 the reference must cost not one bit, and under -ffast-math even
-  // adding 0 reorders a sum, so that case is compiled on its own
   void follow16() {
-    if (ref == 0)
-      follow<false>();
-    else
-      follow<true>();
-  }
-  template <bool R>
-  void follow() {
-    const bool fresh = !sung;
-    float vib = 0;
-    const float ref = R ? this->ref : 0.f,
-                st = 69 +
-                     12 * (std::log2(fs / pitch.period()) - std::log2(440.f));
-    const float kt =
-        1 - std::exp(-16 / (std::max(p.tuneMs, 1.f) * 0.001f * fs));
+    corrector.Update(correction(), leadTriad, ref, pitch, periods, n);
+    const bool fresh = corrector.was_silent();
+    const float leadOut = corrector.pitch(), vib = corrector.wobble();
     if (pitch.voiced()) {
-      int m = p.scaleMask;
-      if (p.tuneKeys) {
-        int h = 0;
-        for (int k = 0; k < 128; k++)
-          if (phys[k]) h |= 1 << (k % 12);
-        if (h) m = h;
-      }
-      const bool calm = sung && std::fabs(st - slow) < 0.75f;
-      const float line =
-          calm ? slow : st; /* inside a vibrato the note is judged by its
-                               centre; a real step is taken at once */
-      float at;
-      const int q = nearest(m, line - ref, note, true, at);
-      if ((q != note && !calm) || !sung) {
-        since = n;
-        lineStart(st);
-      } else
-        lineAdd(st);
-      note = q;
-      const float w = std::clamp(((n - since) / fs - 0.12f) / 0.2f, 0.f, 1.f),
-                  mod = w * (st - slow);
-      corr += kt * (p.amount * (at + ref - (st - mod)) - corr);
-      wob = (p.vibrato - 1) * mod;
-      float x;
-      const int was = ivNote;
-      ivNote = nearest(p.scaleMask, line - ref, ivNote, false, x);
-      if (ivNote != was) ivSince = n;
-      vib = std::clamp(((n - std::max(since, ivSince)) / fs - 0.12f) / 0.2f,
-                       0.f, 1.f) *
-            (st - slow);
       const float kg = 1 - std::exp(-16 / (0.02f * fs));
       for (int i = 0; i < 6; i++) {
-        const float d = (float)(ivTarget(i) - ivNote);
-        ivD[i] = !sung || !iv[i].is_on ? d : ivD[i] + kg * (d - ivD[i]);
+        const float d = (float)(ivTarget(i) - corrector.scale_note());
+        ivD[i] = fresh || !iv[i].is_on ? d : ivD[i] + kg * (d - ivD[i]);
       }
-      sung = true;
-    } else {
-      corr += kt * (0 - corr);
-      wob = 0;
-      if (n - periods.last_held() > (int64_t)(0.05f * fs)) sung = false;
     }
-    leadOut = st + (p.tuneLead ? corr + wob : 0);
     // Quantize: the note itself, with the singer's vibrato, as deep as a
     // chord's voice has it, in place of a line parallel to the singer's. The
     // chord's own measure of it (vibrato_octaves) takes a leap for a wobble and
@@ -1332,15 +1228,10 @@ struct Harm {
       const float kq = 1 - std::exp(-16 / (0.003f * fs));
       for (int i = 0; i < 6; i++) {
         const int o = ivTarget(i);
-        const bool in3 = inTriad(o);
+        const bool in3 = multivoicer::IsInTriad(o, leadTriad);
         for (int j = i; j < 18; j += 6) iv[j].is_just = in3;
         const float to =
-            keep(o + ref +
-                 (in3 ? multivoicer::CentsFromEqual(
-                            over(o, leadRoot),
-                            static_cast<multivoicer::Third>(leadThird)) *
-                            0.01f
-                      : 0) +
+            keep(o + ref + multivoicer::SemitonesFromEqual(o, leadTriad) +
                  p.follow * 0.48f * std::tanh(vib / 0.48f));
         ivAt[i] = fresh || !iv[i].is_on ? to : ivAt[i] + kq * (to - ivAt[i]);
         ivD[i] = ivAt[i] - leadOut;
@@ -1463,15 +1354,14 @@ struct Harm {
       if ((n & 15) == 0) {
         if (pad_.group.tuner().triad().root >= 0) sharedWobble();
         if ((n & 63) == 0) {
-          leadRoot = -1;
+          leadTriad.root = -1;
           if (p.just) {
             bool keys = false;
             for (auto& q : live_.group)
               if (q.is_on && q.is_held) keys = true;
             const Layer& Y = keys ? live_ : pad_;
             if (Y.group.tuner().triad().root >= 0 && (keys || anyPad())) {
-              leadRoot = Y.group.tuner().triad().root;
-              leadThird = static_cast<int>(Y.group.tuner().triad().third);
+              leadTriad = Y.group.tuner().triad();
             }
           }
         }
@@ -1488,7 +1378,8 @@ struct Harm {
       if (p.tuneLead || tw > 0) {
         if (ld.next_grain < n - 4000) ld.next_grain = (double)n;
         if (n >= ld.next_grain)
-          emitLive(ld, (leadOut - 69) / 12 + std::log2(440.f), 1, true);
+          emitLive(ld, (corrector.pitch() - 69) / 12 + std::log2(440.f), 1,
+                   true);
         l += tw * (sum(ld) - l);
       }
       l *= gLead * 0.75f;

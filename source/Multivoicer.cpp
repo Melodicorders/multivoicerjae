@@ -1097,12 +1097,14 @@ class Multivoicer : public MvPlugin {
       s.pitch.store(h->ivAt[i % kIvN] - h->ref, rx);
       s.pan.store(x.pan == multivoicer::kNoPan ? 0 : x.pan, rx);
       s.level.store(h->pitch.voiced() ? x.envelope * x.level : 0, rx);
-      s.state.store(x.is_on && h->sung ? 4 : 0, rx);
+      s.state.store(x.is_on && h->corrector.is_singing() ? 4 : 0, rx);
     }
     snap.wheel.store(wheel, rx);
-    snap.fixed.store(
-        h->pitch.voiced() && h->p.tuneLead ? 100 * (h->corr + h->wob) : 0, rx);
-    snap.note.store(h->note, rx);
+    snap.fixed.store(h->pitch.voiced() && h->p.tuneLead
+                         ? 100 * h->corrector.correction()
+                         : 0,
+                     rx);
+    snap.note.store(h->corrector.note(), rx);
     snap.press.store(h->inC.compressor_reduction_db(), rx);
     snap.ess.store(-20 * std::log10(std::max(h->inC.de_esser_gain(), 1e-3f)),
                    rx);
@@ -1119,8 +1121,8 @@ class Multivoicer : public MvPlugin {
     snap.padState.store(h->state, rx);
     snap.offset.store(offset(), rx);
     snap.choosing.store(choosing, rx);
-    snap.root.store(h->leadRoot, rx);
-    snap.third.store(h->leadThird, rx);
+    snap.root.store(h->leadTriad.root, rx);
+    snap.third.store(static_cast<int>(h->leadTriad.third), rx);
     snap.seq.fetch_add(1, rx);
   }
 };
