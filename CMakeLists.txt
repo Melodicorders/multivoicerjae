@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.15)
-project(Multivoicer LANGUAGES C CXX) # the version number lives in source/Shared.hpp
+project(Multivoicer LANGUAGES C CXX) # the version number lives in source/plugin/version.h
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,9 @@ FetchContent_Declare(dpf
   UPDATE_COMMAND ""
   PATCH_COMMAND git apply --ignore-whitespace ${CMAKE_CURRENT_SOURCE_DIR}/patches/dpf.patch)
 FetchContent_MakeAvailable(dpf)
+if(MULTIVOICER_TESTS)
+  target_include_directories(release_flags PUBLIC ${dpf_SOURCE_DIR}/distrho)
+endif()
 
 dpf_add_plugin(Multivoicer
   TARGETS vst3
@@ -72,6 +75,8 @@ dpf_add_plugin(Multivoicer
             source/engine/vowel_finder.cc
             source/music/interval.cc
             source/music/nearest_note.cc
+            source/plugin/parameters.cc
+            source/plugin/presets.cc
             source/song/pad_track.cc
             source/song/pad_track_file.cc
             source/song/song_memory.cc

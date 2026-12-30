@@ -126,13 +126,14 @@ class Multivoicer : public MvPlugin {
     p.autos.gain = 0.9f * db(g(kAutoLevel));
     p.autos.formant_semitones = g(kAutoFormant);
     for (int i = 0; i < kNumAutoVoices; i++)
-      p.autos.voices[i] = {g(AutoVoiceParameter(i, 0)) > .5f,
-                           g(kAutoVoiceActive + i) > .5f,
-                           (int)std::lround(g(AutoVoiceParameter(i, 1))),
-                           g(AutoVoiceParameter(i, 2)) * .01f,
-                           db(g(AutoVoiceParameter(i, 3))),
-                           g(kAutoVoiceDelay + i),
-                           pick(kAutoVoiceCopies + i, 3)};
+      p.autos.voices[i] = {
+          g(AutoVoiceParameter(i, kAutoVoiceOn)) > .5f,
+          g(kAutoVoiceActive + i) > .5f,
+          (int)std::lround(g(AutoVoiceParameter(i, kAutoVoiceInterval))),
+          g(AutoVoiceParameter(i, kAutoVoicePan)) * .01f,
+          db(g(AutoVoiceParameter(i, kAutoVoiceLevel))),
+          g(kAutoVoiceDelay + i),
+          pick(kAutoVoiceCopies + i, 3)};
     p.autos.pan_range = g(kAutoPanRange) * .01f;
     p.autos.delay_range = g(kAutoDelayRange) * .01f;
     p.autos.is_quantized = g(kAutoQuantize) > .5f;
@@ -303,7 +304,7 @@ class Multivoicer : public MvPlugin {
     if (ago < (int64_t)(.25f * h->sample_rate()))
       return true; /* nobody goes from the mouse to a controller so fast, and a
                       fast mouse may have said more than the log holds */
-    const float e = 1e-4f * (kParameters[k].hi - kParameters[k].lo);
+    const float e = 1e-4f * (kParameters[k].highest - kParameters[k].lowest);
     for (int i = 0;
          i < std::min<int>(LOG, (int)mail[k].n.load(std::memory_order_acquire));
          i++)
@@ -424,7 +425,7 @@ class Multivoicer : public MvPlugin {
         if (IsRemembered(k)) {
           const float x = par(k);
           if (std::fabs(x - known[k]) <=
-              1e-5f * (kParameters[k].hi - kParameters[k].lo))
+              1e-5f * (kParameters[k].highest - kParameters[k].lowest))
             continue; /* the same, but for the host's rounding */
           known[k] = x;
           moved |= song->IsLeftToHost(k);
@@ -474,9 +475,9 @@ class Multivoicer : public MvPlugin {
     std::unique_ptr<SongMemory> c(new SongMemory(kNumParameters));
     float d[kNumParameters], lo[kNumParameters], hi[kNumParameters];
     for (int k = 0; k < kNumParameters; k++) {
-      d[k] = kParameters[k].def;
-      lo[k] = kParameters[k].lo;
-      hi[k] = kParameters[k].hi;
+      d[k] = kParameters[k].default_value;
+      lo[k] = kParameters[k].lowest;
+      hi[k] = kParameters[k].highest;
     }
     c->SetBase(d);
     if (value && value[0] && value[0] != '-') {
@@ -726,7 +727,7 @@ class Multivoicer : public MvPlugin {
  public:
   Multivoicer() {
     for (int i = 0; i < kNumParameters; i++)
-      v[i] = known[i] = kParameters[i].def;
+      v[i] = known[i] = kParameters[i].default_value;
     renew(getSampleRate());
   }
 
@@ -742,19 +743,19 @@ class Multivoicer : public MvPlugin {
   }
   int64_t getUniqueId() const override { return d_cconst('J', 'M', 'v', 'c'); }
   void initParameter(uint32_t i, Parameter& p) override {
-    const D& d = kParameters[i];
+    const ParameterInfo& d = kParameters[i];
     p.name = d.name;
-    p.symbol = d.sym;
+    p.symbol = d.symbol;
     p.unit = d.unit;
     p.hints = d.hints;
-    p.ranges.def = d.def;
-    p.ranges.min = d.lo;
-    p.ranges.max = d.hi;
+    p.ranges.def = d.default_value;
+    p.ranges.min = d.lowest;
+    p.ranges.max = d.highest;
     auto en = [&](std::initializer_list<const char*> l) {
       auto* e = new ParameterEnumerationValue[l.size()];
       int k = 0;
       for (auto s : l) {
-        e[k].value = d.lo + k;
+        e[k].value = d.lowest + k;
         e[k].label = s;
         k++;
       }
@@ -790,7 +791,7 @@ class Multivoicer : public MvPlugin {
   float getParameterValue(uint32_t i) const override { return par(i); }
   void setParameterValue(uint32_t i, float x) override {
     if (i >= kNumParameters || !(std::fabs(x) < 1e6f)) return;
-    x = std::clamp(x, kParameters[i].lo, kParameters[i].hi);
+    x = std::clamp(x, kParameters[i].lowest, kParameters[i].highest);
     v[i].store(x, std::memory_order_relaxed);
     dirty.store(true, std::memory_order_release);
   }

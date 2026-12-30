@@ -393,7 +393,7 @@ class MvUI : public UI {
   int rows(int* r) const {
     int n = 0;
     for (int i = 0; i < kNumAutoVoices; i++)
-      if (v[AutoVoiceParameter(i, 0)] > .5f) r[n++] = i;
+      if (v[AutoVoiceParameter(i, kAutoVoiceOn)] > .5f) r[n++] = i;
     return n;
   }
   Box rowB(int k) const {
@@ -505,24 +505,24 @@ class MvUI : public UI {
     return false;
   }
   static float toU(int i, float x) {
-    const D& d = kParameters[i];
+    const ParameterInfo& d = kParameters[i];
     if (i == kSlide) return std::pow(x / 1000, 1 / 2.2f);
     float u = (d.hints & kParameterIsLogarithmic)
-                  ? std::log(x / d.lo) / std::log(d.hi / d.lo)
-                  : (x - d.lo) / (d.hi - d.lo);
+                  ? std::log(x / d.lowest) / std::log(d.highest / d.lowest)
+                  : (x - d.lowest) / (d.highest - d.lowest);
     return down(i) ? 1 - u : u;
   }
   static float fromU(int i, float u) {
     u = std::clamp(u, 0.f, 1.f);
-    const D& d = kParameters[i];
+    const ParameterInfo& d = kParameters[i];
     if (i == kSlide) {
       const float x = 1000 * std::pow(u, 2.2f);
       return x < 10 ? 0 : x;
     }
     if (down(i)) u = 1 - u;
     if (d.hints & kParameterIsLogarithmic)
-      return d.lo * std::pow(d.hi / d.lo, u);
-    float x = d.lo + u * (d.hi - d.lo);
+      return d.lowest * std::pow(d.highest / d.lowest, u);
+    float x = d.lowest + u * (d.highest - d.lowest);
     return isInt(i) ? std::round(x) : x;
   }
   std::string hz(float x) const {
@@ -627,11 +627,11 @@ class MvUI : public UI {
   static float neutral(int i) {
     if (isShelf(i) || isFormant(i)) return .5f;
     if (isLp(i)) return 1;
-    if (i == kPadWidth) return toU(i, kParameters[i].def);
+    if (i == kPadWidth) return toU(i, kParameters[i].default_value);
     return 0;
   }
   void set(int i, float x) {
-    x = std::clamp(x, kParameters[i].lo, kParameters[i].hi);
+    x = std::clamp(x, kParameters[i].lowest, kParameters[i].highest);
     if (i == kTranspose && plug) plug->uiCommand.store(3, rx);
     if (x == v[i]) return;
     v[i] = hv[i] = x;
@@ -654,9 +654,9 @@ class MvUI : public UI {
   }
   bool busy(int i) const {
     return i == drag || i == edit || (env && i == envParam(env)) ||
-           (gem >= 0 && (i == AutoVoiceParameter(gem, 1) ||
-                         i == AutoVoiceParameter(gem, 2))) ||
-           (reeling && i == AutoVoiceParameter(pop, 1)) ||
+           (gem >= 0 && (i == AutoVoiceParameter(gem, kAutoVoiceInterval) ||
+                         i == AutoVoiceParameter(gem, kAutoVoicePan))) ||
+           (reeling && i == AutoVoiceParameter(pop, kAutoVoiceInterval)) ||
            (wheelDrag && i == kKey) ||
            (grip && (grip == 1 ? i == kPanStart || i == kPanFloor
                                : i == kPanSlope || i == kWidth));
@@ -1550,7 +1550,7 @@ class MvUI : public UI {
   void gemTo(double x, double y) {
     const float sg = plug->snap.sung.load(rx);
     if (v[kAutoPanRange] > .5f)
-      set(AutoVoiceParameter(gem, 2),
+      set(AutoVoiceParameter(gem, kAutoVoicePan),
           std::round(100 * std::clamp(((float)(x - cx0) / half + gemPan) /
                                           (v[kAutoPanRange] * .01f),
                                       -1.f, 1.f)));
@@ -1561,8 +1561,8 @@ class MvUI : public UI {
       if (std::fabs(s - d) < std::fabs(best - d) && semisAt(stepOf(s)) == s)
         best = s;
     if (std::fabs(best - d) <
-        std::fabs(v[AutoVoiceParameter(gem, 1)] - d) - .6f)
-      set(AutoVoiceParameter(gem, 1), (float)best);
+        std::fabs(v[AutoVoiceParameter(gem, kAutoVoiceInterval)] - d) - .6f)
+      set(AutoVoiceParameter(gem, kAutoVoiceInterval), (float)best);
   }
   void stage() {
     const Box s = stageB;
@@ -2084,7 +2084,8 @@ class MvUI : public UI {
         const Box b = partB(k, q);
         mark(AutoVoiceParameter(i, q), b.x + b.w - 1, b.y + 1);
       }
-      if (marked(kAutoVoiceActive + i) || marked(AutoVoiceParameter(i, 0)))
+      if (marked(kAutoVoiceActive + i) ||
+          marked(AutoVoiceParameter(i, kAutoVoiceOn)))
         dot(m.x + 15, m.y + 5, 2.5f, kText);
     }
   }
@@ -2118,19 +2119,20 @@ class MvUI : public UI {
     return best;
   }
   int heard(int voice) const {
-    return semisAt(stepOf((int)std::lround(v[AutoVoiceParameter(voice, 1)])));
+    return semisAt(stepOf(
+        (int)std::lround(v[AutoVoiceParameter(voice, kAutoVoiceInterval)])));
   }
   std::string nameOf(int semis) const { return intervalName(semis, seven()); }
   int kind() const { return mask(); }
   float reelTarget() const {
-    return pop < 0
-               ? 0
-               : (float)stepOf((int)std::lround(v[AutoVoiceParameter(pop, 1)]));
+    return pop < 0 ? 0
+                   : (float)stepOf((int)std::lround(
+                         v[AutoVoiceParameter(pop, kAutoVoiceInterval)]));
   }
   void reelTo(int step) {
     step = std::clamp(step, -reach(), reach());
     if (step != (int)reelTarget())
-      set(AutoVoiceParameter(pop, 1), (float)semisAt(step));
+      set(AutoVoiceParameter(pop, kAutoVoiceInterval), (float)semisAt(step));
   }
   bool free() const {
     return !held && drag < 0 && gem < 0 && !grip && !env && !wheelDrag &&
@@ -2149,7 +2151,7 @@ class MvUI : public UI {
     if (edit == kAutoVoiceDelay + pop) edit = -1;
     if (reeling) {
       reeling = false;
-      editParameter(AutoVoiceParameter(pop, 1), false);
+      editParameter(AutoVoiceParameter(pop, kAutoVoiceInterval), false);
     }
     pop = -1;
     restOn = -1;
@@ -2166,7 +2168,7 @@ class MvUI : public UI {
   // opens after 150 ms of rest on an interval, closes 300 ms after the mouse
   // has left both row and pop-up, and does neither during a drag
   void hover(Clock::time_point now) {
-    if (pop >= 0 && v[AutoVoiceParameter(pop, 0)] < .5f) shut();
+    if (pop >= 0 && v[AutoVoiceParameter(pop, kAutoVoiceOn)] < .5f) shut();
     if (!free()) return;
     const int c = chipAt(lastX, lastY);
     if (c != mute) mute = -1;
@@ -2342,9 +2344,11 @@ class MvUI : public UI {
     int r[kNumAutoVoices];
     const int n = rows(r);
     for (int k = 0; k < n; k++)
-      l.push_back({seven() ? heard(r[k])
-                           : (int)std::lround(v[AutoVoiceParameter(r[k], 1)]),
-                   v[AutoVoiceParameter(r[k], 2)]});
+      l.push_back({seven()
+                       ? heard(r[k])
+                       : (int)std::lround(
+                             v[AutoVoiceParameter(r[k], kAutoVoiceInterval)]),
+                   v[AutoVoiceParameter(r[k], kAutoVoicePan)]});
     return l;
   }
   const Voicing* current() const {
@@ -2359,11 +2363,11 @@ class MvUI : public UI {
     if (pop >= 0) shut();
     for (int k = 0; k < kNumAutoVoices; k++) {
       if (k < w.n) {
-        once(AutoVoiceParameter(k, 1), (float)w.v[k].interval);
-        once(AutoVoiceParameter(k, 2), (float)w.v[k].pan);
+        once(AutoVoiceParameter(k, kAutoVoiceInterval), (float)w.v[k].interval);
+        once(AutoVoiceParameter(k, kAutoVoicePan), (float)w.v[k].pan);
         once(kAutoVoiceActive + k, 1);
       }
-      once(AutoVoiceParameter(k, 0), k < w.n ? 1.f : 0.f);
+      once(AutoVoiceParameter(k, kAutoVoiceOn), k < w.n ? 1.f : 0.f);
     }
     if (v[kAutoOn] < .5f) once(kAutoOn, 1);
   }
@@ -2523,7 +2527,8 @@ class MvUI : public UI {
       : UI(DISTRHO_UI_DEFAULT_WIDTH, DISTRHO_UI_DEFAULT_HEIGHT),
         plug(static_cast<MvPlugin*>(
             static_cast<Plugin*>(getPluginInstancePointer()))) {
-    for (int i = 0; i < kNumParameters; i++) v[i] = hv[i] = kParameters[i].def;
+    for (int i = 0; i < kNumParameters; i++)
+      v[i] = hv[i] = kParameters[i].default_value;
     layout();
     readMine();
     wheelA = wheelTarget();
@@ -2788,7 +2793,7 @@ class MvUI : public UI {
   }
   bool begin(int p, double y, uint32_t time) {
     if (time - lastClick < 350 && lastHit == p) {
-      once(p, kParameters[p].def);
+      once(p, kParameters[p].default_value);
       lastHit = -1;
       return true;
     }
@@ -2836,7 +2841,7 @@ class MvUI : public UI {
       reelFrom = reel;
       reelY = y;
       moved = 0;
-      editParameter(AutoVoiceParameter(pop, 1), true);
+      editParameter(AutoVoiceParameter(pop, kAutoVoiceInterval), true);
     } else if (copiesB().has(x, y))
       once(kAutoVoiceCopies + pop,
            (float)(1 + std::clamp((int)((x - copiesB().x) / (copiesB().w / 3)),
@@ -2891,21 +2896,21 @@ class MvUI : public UI {
         if (const int d = gemHit(x, y); d >= 0) {
           const int g = d % kNumAutoVoices;
           gem = g;
-          gemPan =
-              v[AutoVoiceParameter(g, 2)] * .01f * v[kAutoPanRange] * .01f -
-              (float)(x - cx0) / half;
-          editParameter(AutoVoiceParameter(g, 1), true);
-          editParameter(AutoVoiceParameter(g, 2), true);
+          gemPan = v[AutoVoiceParameter(g, kAutoVoicePan)] * .01f *
+                       v[kAutoPanRange] * .01f -
+                   (float)(x - cx0) / half;
+          editParameter(AutoVoiceParameter(g, kAutoVoiceInterval), true);
+          editParameter(AutoVoiceParameter(g, kAutoVoicePan), true);
           return true;
         }
         if (const int g = gripHit(x, y)) {
           if (e.time - lastClick < 350 && lastHit == -100 - g) {
             if (g == 1) {
-              once(kPanStart, kParameters[kPanStart].def);
+              once(kPanStart, kParameters[kPanStart].default_value);
               once(kPanFloor, 0);
             } else
               once(mode() ? kPanSlope : kWidth,
-                   kParameters[mode() ? kPanSlope : kWidth].def);
+                   kParameters[mode() ? kPanSlope : kWidth].default_value);
             lastHit = -1;
             return true;
           }
@@ -3043,20 +3048,22 @@ class MvUI : public UI {
       }
       if (a == -7) {
         for (int k = 0; k < kNumAutoVoices; k++)
-          if (v[AutoVoiceParameter(k, 0)] < .5f) {
+          if (v[AutoVoiceParameter(k, kAutoVoiceOn)] < .5f) {
             static const float pn[6] = {-40, 40, -70, 70, -20, 20};
-            const int d = (int)kParameters[AutoVoiceParameter(k, 1)].def;
-            once(AutoVoiceParameter(k, 1),
+            const int d =
+                (int)kParameters[AutoVoiceParameter(k, kAutoVoiceInterval)]
+                    .default_value;
+            once(AutoVoiceParameter(k, kAutoVoiceInterval),
                  (float)semisAt(
                      stepOf((d < 0 ? -1 : 1) *
                             semisOf(genOf(d))))); /* major or perfect: what a
                                                      6th becomes in Chromatic */
-            once(AutoVoiceParameter(k, 2), pn[k]);
-            once(AutoVoiceParameter(k, 3), 0);
+            once(AutoVoiceParameter(k, kAutoVoicePan), pn[k]);
+            once(AutoVoiceParameter(k, kAutoVoiceLevel), 0);
             once(kAutoVoiceActive + k, 1);
             once(kAutoVoiceDelay + k, 0);
             once(kAutoVoiceCopies + k, 1);
-            once(AutoVoiceParameter(k, 0), 1);
+            once(AutoVoiceParameter(k, kAutoVoiceOn), 1);
             if (v[kAutoOn] < .5f) once(kAutoOn, 1);
             show(k, true);
             break;
@@ -3076,7 +3083,7 @@ class MvUI : public UI {
       if (a == -9) {
         const int p = envParam(part);
         if (e.time - lastClick < 350 && lastHit == p) {
-          once(p, kParameters[p].def);
+          once(p, kParameters[p].default_value);
           lastHit = -1;
           return true;
         }
@@ -3099,7 +3106,7 @@ class MvUI : public UI {
           once(kAutoVoiceActive + r[a],
                v[kAutoVoiceActive + r[a]] > .5f ? 0 : 1);
         else if (part == 4)
-          once(AutoVoiceParameter(r[a], 0), 0);
+          once(AutoVoiceParameter(r[a], kAutoVoiceOn), 0);
         else {
           const Box b = partB(a, part);
           return slider(AutoVoiceParameter(r[a], part),
@@ -3117,13 +3124,13 @@ class MvUI : public UI {
             std::asin(std::clamp((float)(reelB().y + reelB().h / 2 - y) / RAD,
                                  -1.f, 1.f)) /
                 TURN));
-      editParameter(AutoVoiceParameter(pop, 1), false);
+      editParameter(AutoVoiceParameter(pop, kAutoVoiceInterval), false);
       repaint();
       return true;
     }  // a click turns to the interval clicked
     if (gem >= 0) {
-      editParameter(AutoVoiceParameter(gem, 1), false);
-      editParameter(AutoVoiceParameter(gem, 2), false);
+      editParameter(AutoVoiceParameter(gem, kAutoVoiceInterval), false);
+      editParameter(AutoVoiceParameter(gem, kAutoVoicePan), false);
       gem = -1;
       return true;
     }
@@ -3277,9 +3284,9 @@ class MvUI : public UI {
       popWait = false;
       if (reelB().has(x, y)) {
         if (!reeling) {
-          editParameter(AutoVoiceParameter(pop, 1), true);
+          editParameter(AutoVoiceParameter(pop, kAutoVoiceInterval), true);
           reelTo((int)std::lround(reelTarget()) + (int)s);
-          editParameter(AutoVoiceParameter(pop, 1), false);
+          editParameter(AutoVoiceParameter(pop, kAutoVoiceInterval), false);
         }
       } else if (copiesB().has(x, y))
         once(kAutoVoiceCopies + pop, v[kAutoVoiceCopies + pop] + s);

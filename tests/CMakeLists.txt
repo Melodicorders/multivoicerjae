@@ -41,6 +41,8 @@ add_library(release_flags STATIC
   ${source}/engine/vowel_finder.cc
   ${source}/music/interval.cc
   ${source}/music/nearest_note.cc
+  ${source}/plugin/parameters.cc
+  ${source}/plugin/presets.cc
   ${source}/song/pad_track.cc
   ${source}/song/pad_track_file.cc
   ${source}/song/song_memory.cc
@@ -85,6 +87,8 @@ add_executable(unit_tests
   ${source}/music/nearest_note_test.cc
   ${source}/music/pan_shape_test.cc
   ${source}/music/scale_test.cc
+  ${source}/plugin/parameters_test.cc
+  ${source}/plugin/presets_test.cc
   ${source}/song/pad_track_file_test.cc
   ${source}/song/pad_track_test.cc
   ${source}/song/song_memory_file_test.cc
