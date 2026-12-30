@@ -32,7 +32,7 @@ cmake --build build --config Release
 
 the plugin lands in `build/bin/Multivoicer.vst3`.
 
-- **Windows:** the CMake build has not been tried on Windows yet, but the source has compiled and worked on Windows
+- **Windows:** 0.0.2 is a candidate: its CMake build has not been confirmed on Windows yet, and it has not been tested in Waveform on Windows
 - **Mac:** compiles on Apple Silicon, not yet tested in a DAW. copy to `~/Library/Audio/Plug-Ins/VST3/`
 - **Linux:** _TODO: untested; needs OpenGL and X11 development packages_
 
