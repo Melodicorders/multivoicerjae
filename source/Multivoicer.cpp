@@ -5,10 +5,9 @@
 #include "engine/engine_settings.h"
 #include "extra/Base64.hpp"
 #include "extra/ScopedDenormalDisable.hpp"
+#include "plugin/knob_recorder.h"
 #include "song/pad_track.h"
 #include "song/pad_track_file.h"
-#include "song/song_memory.h"
-#include "song/song_memory_file.h"
 START_NAMESPACE_DISTRHO
 class Multivoicer : public MvPlugin {
   std::unique_ptr<multivoicer::Engine> h;
@@ -56,7 +55,7 @@ class Multivoicer : public MvPlugin {
     return v[i].load(std::memory_order_relaxed);
   }  // the parameter, as the host knows it
   float g(int i) const {
-    return rules && IsRemembered(i) ? is[i] : par(i);
+    return knobs.Setting(i);
   }  // the setting, as it is heard
   // Parameters may arrive on any thread, so setters only store; the audio
   // thread applies them here at the start of a block.
@@ -270,245 +269,15 @@ class Multivoicer : public MvPlugin {
     pend.on = false;
     h->SetSustain(false);
   }
-  // ---- the song memory: what every setting is at each place in the song.
-  // song/song_memory.h has the rules; here is who turned what, and where While
-  // nothing was recorded it stays out of the way: settings are the parameters.
-  // Afterwards they are the song's, and a parameter only tells what the host
-  // last said
-  using SongMemory = multivoicer::SongMemory;
-  std::unique_ptr<SongMemory> song{new SongMemory(kNumParameters)};
-  bool mine = false, rules = false;
-  float is[kNumParameters] = {}, known[kNumParameters] = {},
-        sent[kNumParameters] = {}, wait[kNumParameters] = {};
-  bool waits[kNumParameters] = {};
-  int64_t sentAt[kNumParameters] = {};
-  uint32_t got[kNumParameters] = {},
-           gotAll =
-               0;  // is: now; known: the parameter when last looked at; sent:
-                   // the window's last turn, and when; wait: turned while the
-                   // song stands; got: turns of the window that were dealt with
-  bool open = false, taping = false, stale = true, reload = false, fed = false;
-  std::atomic<bool> preset{false};
-  uint32_t passOf = 0;
-  double reached = 0, where = 0, due = 1e12;
-  int64_t counted = 0;  // open: a pass of the memory runs, taping: it records,
-                        // passOf: it is that pass of the pad track; stale:
-                        // parameters to look at; reached: where the last block
-                        // ended; where: the playhead; due: the next change
-  int64_t echoes() const {
-    return (int64_t)(2 * h->sample_rate());
-  }  // so long an echo may take
-  bool echo(int k, float x) const {
-    const int64_t ago = h->now() - sentAt[k];
-    if (ago >= echoes()) return false;
-    if (ago < (int64_t)(.25f * h->sample_rate()))
-      return true; /* nobody goes from the mouse to a controller so fast, and a
-                      fast mouse may have said more than the log holds */
-    return bridge.turns.Remembers(
-        k, x, 1e-4f * (kParameters[k].highest - kParameters[k].lowest));
+  multivoicer::KnobRecorder knobs{v, bridge};
+  bool fed = false;
+  static std::vector<uint8_t> decode(const char* value) {
+    if (!value || !value[0] || value[0] == '-') return {};
+    return d_getChunkFromBase64String(value);
   }
-  // Once a block, before anything is applied. Returns whether a setting may
-  // have moved. If a save holds the memory all of it waits for the next block,
-  // and nothing is lost
-  bool remember(double pos, bool changed) {
-    stale |= changed;
-    if (!mine) return false;
-    const bool ruled = rules, tape = rolling && hostIsRecording;
-    bool moved = false;
-    const int64_t n = h->now();
-    if (reload) {
-      reload = open = false;
-      for (int k = 0; k < kNumParameters; k++) {
-        got[k] = bridge.turns.Count(k);
-        waits[k] = false;
-      }
-      moved = true;
-    }
-    if (bridge.forget_song.exchange(false, std::memory_order_acq_rel)) {
-      open = false;
-      song->Clear();
-      for (int k = 0; k < kNumParameters; k++)
-        if (IsRemembered(k)) {
-          got[k] = bridge.turns.Count(k);
-          sent[k] = known[k] = bridge.turns.Latest(k);
-          sentAt[k] = n;
-          v[k].store(sent[k], std::memory_order_relaxed);
-          waits[k] = false;
-        }
-      moved = true;
-    }
-    if (open && (!rolling || pass != passOf || tape != taping)) {
-      song->EndPass(rolling && pass == passOf ? pos : reached);
-      open = false;
-      moved = true;
-    }
-    if (rolling && !open) {
-      if (!song->IsActive()) {
-        float b[kNumParameters];
-        for (int k = 0; k < kNumParameters; k++) {
-          if (const uint32_t c = bridge.turns.Count(k); c != got[k]) {
-            got[k] = c;
-            sent[k] = bridge.turns.Latest(k);
-            sentAt[k] = n;
-          }
-          known[k] = par(k);
-          b[k] = n - sentAt[k] < echoes() ? sent[k] : known[k];
-        }
-        // what the window said last counts, though the host may not have handed
-        // it back yet
-        song->SetBase(b);
-      }
-      song->BeginPass(pos, tape);
-      open = true;
-      taping = tape;
-      passOf = pass;
-      moved = true;
-      for (int k = 0; k < kNumParameters; k++)
-        if (waits[k]) {
-          waits[k] = false;
-          song->Turn(hostIsOffline ? where : pos, k, wait[k]);
-        }
-    }  // an export is no performance: it must sound as the project would if it
-    // were saved now
-    if (!rolling) {
-      if (where != pos) {
-        where = pos;
-        moved = true;
-      }
-    } else if (!hostIsOffline)
-      where = pos;
-    auto turn = [&](int k, float x) {
-      song->LeaveToHost(k, false);
-      if (rolling)
-        song->Turn(pos, k, x);
-      else if (song->IsActive()) {
-        waits[k] = true;
-        wait[k] = x;
-      }
-      moved = true;
-    };
-    if (const uint32_t a = bridge.turns.total(); a != gotAll) {
-      gotAll = a;
-      for (int k = 0; k < kNumParameters; k++)
-        if (const uint32_t c = bridge.turns.Count(k); c != got[k]) {
-          got[k] = c;
-          sent[k] = bridge.turns.Latest(k);
-          sentAt[k] = n;
-          turn(k, sent[k]);
-        }
-    }
-    if (preset.exchange(false) && n >= quiet) {
-      stale = false;
-      for (int k = 0; k < kNumParameters; k++)
-        if (IsRemembered(k)) {
-          known[k] = par(k);
-          turn(k, known[k]);
-        }
-    }  // a program chosen in the host's list sets everything at once
-    // a parameter moved. The host hands every turn of the window back, late and
-    // slightly rounded; what is not such an echo is automation if the song
-    // plays, and else a turn. A setting that automation has taken stays with it
-    // until it is turned. While recording, a controller and a curve look alike.
-    // Both are stored, until three quarters of the memory are used: from then
-    // on the setting is left to the host, which plays a curve by itself, so
-    // that room stays for turns
-    if (stale) {
-      stale = false;
-      for (int k = 0; k < kNumParameters; k++)
-        if (IsRemembered(k)) {
-          const float x = par(k);
-          if (std::fabs(x - known[k]) <=
-              1e-5f * (kParameters[k].highest - kParameters[k].lowest))
-            continue; /* the same, but for the host's rounding */
-          known[k] = x;
-          moved |= song->IsLeftToHost(k);
-          if (n < quiet || echo(k, x)) continue;
-          sentAt[k] = -1000000;
-          if (rolling &&
-              (!tape || song->NumChanges() >= song->capacity() * 3 / 4)) {
-            if (song->IsActive() || tape) {
-              song->LeaveToHost(k, true);
-              moved = true;
-            }
-          } else if (rolling || !song->IsLeftToHost(k))
-            turn(k, x);
-        }
-    }
-    rules = song->IsActive();
-    if (rules && moved) settle(pos);
-    return moved && (rules || ruled);
-  }
-  void settle(double t) {
-    song->ValuesAt(t, is);
-    due = rolling ? song->NextChange(t) : 1e12;
-    for (int k = 0; k < kNumParameters; k++)
-      if (song->IsLeftToHost(k))
-        is[k] = par(k);
-      else if (waits[k])
-        is[k] = wait[k];
-  }
-  void tell() {
-    constexpr auto rx = std::memory_order_relaxed;
-    if (!mine) return;
-    for (int k = 0; k < kNumParameters; k++) {
-      bridge.snapshot.settings[k].value.store(is[k], rx);
-      bridge.snapshot.settings[k].last_turn.store(got[k],
-                                                  std::memory_order_release);
-    }
-    bridge.snapshot.is_song_active.store(rules, std::memory_order_release);
-    if (h->now() - counted > (int64_t)(.03f * h->sample_rate()) ||
-        h->now() < counted) {
-      counted = h->now();
-      bridge.snapshot.num_moves.store(song->NumMoves(), rx);
-      bridge.snapshot.is_song_full.store(
-          song->NumChanges() >= song->capacity() - 2, rx);
-      for (int k = 0; k < kNumParameters; k++)
-        bridge.snapshot.settings[k].has_changes.store(song->NumChanges(k) > 0,
-                                                      rx);
-    }
-  }
-  void load(const char* value) {
-    std::unique_ptr<SongMemory> c(new SongMemory(kNumParameters));
-    float d[kNumParameters], lo[kNumParameters], hi[kNumParameters];
-    for (int k = 0; k < kNumParameters; k++) {
-      d[k] = kParameters[k].default_value;
-      lo[k] = kParameters[k].lowest;
-      hi[k] = kParameters[k].highest;
-    }
-    c->SetBase(d);
-    if (value && value[0] && value[0] != '-') {
-      const std::vector<uint8_t> b = d_getChunkFromBase64String(value);
-      if (!b.empty())
-        multivoicer::ReadSongMemory(b.data(), b.size(), lo, hi, *c);
-    }
-    std::lock_guard<std::mutex> g(song->mutex());
-    c->CopyTo(*song);
-    reload = true;
-    bridge.forget_song = false;
-  }
-  // turns that wait are saved as if the song had been played from where it
-  // stands; the memory itself goes on waiting
-  String store() const {
-    std::unique_ptr<SongMemory> c(new SongMemory(kNumParameters));
-    {
-      std::lock_guard<std::mutex> g(song->mutex());
-      if (bridge.forget_song.load()) return String("-");
-      song->CopyTo(*c);
-      if (!reload)
-        for (int k = 0; k < kNumParameters; k++) {
-          const bool unseen =
-              IsRemembered(k) && bridge.turns.Count(k) != got[k];
-          if (unseen || waits[k]) {
-            c->LeaveToHost(k, false);
-            c->Turn(c->IsRecording() ? c->head() : where, k,
-                    unseen ? bridge.turns.Latest(k) : wait[k]);
-          }
-        }
-    }  // unseen: a host may fall silent at a stop, before a block could tell
-    if (c->IsRecording()) c->EndPass(c->head());
-    if (!c->IsActive()) return String("-");
-    const std::vector<uint8_t> b = multivoicer::WriteSongMemory(*c);
-    return String::asBase64(b.data(), b.size());
+  static String encode(const std::vector<uint8_t>& bytes) {
+    if (bytes.empty()) return String("-");
+    return String::asBase64(bytes.data(), bytes.size());
   }
   // ---- the pad track
   // The Sustain parameter moved without the window: a mapped controller, or
@@ -707,8 +476,8 @@ class Multivoicer : public MvPlugin {
         false;
     boxed = 0;
     grabN = -1000000;
-    quiet = handsOn = counted = 0;
-    std::fill(sentAt, sentAt + kNumParameters, (int64_t)-1000000);
+    quiet = handsOn = 0;
+    knobs.Reset(h->sample_rate());
     wheel = 0;
     expect = -1;
     byKey = choosing = learning = false;
@@ -721,7 +490,7 @@ class Multivoicer : public MvPlugin {
  public:
   Multivoicer() {
     for (int i = 0; i < kNumParameters; i++)
-      v[i] = known[i] = kParameters[i].default_value;
+      v[i] = kParameters[i].default_value;
     renew(getSampleRate());
   }
 
@@ -792,7 +561,7 @@ class Multivoicer : public MvPlugin {
   void loadProgram(uint32_t i) override {
     for (int k = 0; k < kNumParameters; k++)
       v[k].store(PresetValue(i, k), std::memory_order_relaxed);
-    preset = true;
+    knobs.AnnouncePreset();
     dirty.store(true, std::memory_order_release);
   }
   void initState(uint32_t i, State& s) override {
@@ -802,7 +571,7 @@ class Multivoicer : public MvPlugin {
     s.hints = kStateIsOnlyForDSP;
   }
   String getState(const char* key) const override {
-    if (!std::strcmp(key, "moves")) return store();
+    if (!std::strcmp(key, "moves")) return encode(knobs.Save());
     if (std::strcmp(key, "pads")) return String();
     std::unique_ptr<PadTrack> c(new PadTrack);
     {
@@ -810,24 +579,21 @@ class Multivoicer : public MvPlugin {
       track->CopyTo(*c);
     }
     if (c->num_events() == 0) return String("-");
-    const std::vector<uint8_t> b = multivoicer::WritePadTrack(*c);
-    return String::asBase64(b.data(), b.size());
+    return encode(multivoicer::WritePadTrack(*c));
   }
   void setState(const char* key, const char* value) override {
     if (!std::strcmp(key, "moves")) {
-      load(value);
+      knobs.Load(decode(value));
       loaded = fed = true;
       return;
     }
     if (std::strcmp(key, "pads")) return;
-    if (!fed) load("-");
+    if (!fed) knobs.Load({});
     fed = false; /* states come in the order of their names: a project without a
                     memory ends the one that was here */
     std::unique_ptr<PadTrack> c(new PadTrack);
-    if (value && value[0] && value[0] != '-') {
-      const std::vector<uint8_t> b = d_getChunkFromBase64String(value);
-      if (!b.empty()) multivoicer::ReadPadTrack(b.data(), b.size(), *c);
-    }
+    const std::vector<uint8_t> b = decode(value);
+    if (!b.empty()) multivoicer::ReadPadTrack(b.data(), b.size(), *c);
     {
       std::lock_guard<std::mutex> g(track->mutex());
       track->Clear();
@@ -974,11 +740,11 @@ class Multivoicer : public MvPlugin {
       }
     }
     const bool d = dirty.exchange(false, std::memory_order_acquire);
-    std::unique_lock<std::mutex> ls(song->mutex(), std::try_to_lock);
-    mine = ls.owns_lock();
-    const bool m = remember(
-        rolling ? pos
-                : (int64_t)getTimePosition().frame / (double)h->sample_rate(),
+    const bool m = knobs.BeginBlock(
+        {rolling ? pos
+                 : (int64_t)getTimePosition().frame / (double)h->sample_rate(),
+         rolling, hostIsRecording, hostIsOffline, pass, h->now(),
+         h->now() < quiet},
         d);
     if (have && rolling && wantChase) {
       if (d || m) apply(false);
@@ -1050,13 +816,13 @@ class Multivoicer : public MvPlugin {
     while (i < N) {
       now = pos + i / (double)h->sample_rate();
       uint32_t e = std::min(N, i + 256);
-      if (mine && rules && rolling) {
-        if ((due - pos) * h->sample_rate() <= i + 1e-6) {
-          do settle(std::max(now, due));
-          while ((due - pos) * h->sample_rate() <= i + 1e-6);
+      if (knobs.FollowsSong()) {
+        if ((knobs.next_change() - pos) * h->sample_rate() <= i + 1e-6) {
+          do knobs.MoveTo(std::max(now, knobs.next_change()));
+          while ((knobs.next_change() - pos) * h->sample_rate() <= i + 1e-6);
           apply(false);
         }
-        const double c = (due - pos) * h->sample_rate();
+        const double c = (knobs.next_change() - pos) * h->sample_rate();
         if (c < N)
           e = std::min(e, std::max(i + 1, (uint32_t)std::ceil(c - 1e-6)));
       }  // a change may lie between two samples: it is due on the next
@@ -1092,10 +858,8 @@ class Multivoicer : public MvPlugin {
           (double)
               h->sample_rate(); /* a frame over the rate, as pos will be: the
                                      same place is the same number */
-      if (mine && open) song->MoveTo(z);
-      if (rolling && (mine || pass == passOf)) reached = z;
+      knobs.EndBlock(z, h->now());
     }
-    tell();
     if (have) {
       file();
       commit();

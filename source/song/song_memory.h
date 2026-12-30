@@ -61,7 +61,7 @@ class SongMemory {
 
   explicit SongMemory(int num_settings, int capacity = kDefaultCapacity);
 
-  std::mutex& mutex() { return mutex_; }
+  std::mutex& mutex() const { return mutex_; }
   int num_settings() const { return num_settings_; }
   int capacity() const { return capacity_; }
 
@@ -192,7 +192,7 @@ class SongMemory {
 
   const int num_settings_;
   const int capacity_;
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
 
   std::vector<SongChange> changes_;  // by setting, then by time
   // The changes of setting k are offsets_[k] up to offsets_[k + 1].
