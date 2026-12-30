@@ -56,6 +56,7 @@ dpf_add_plugin(Multivoicer
             source/engine/auto_voices.cc
             source/engine/caught_pad.cc
             source/engine/copy_leveler.cc
+            source/engine/engine.cc
             source/engine/grain_player.cc
             source/engine/just_tuner.cc
             source/engine/layer.cc

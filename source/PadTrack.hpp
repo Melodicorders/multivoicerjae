@@ -14,10 +14,19 @@
 //   the voice again.
 // The audio thread only ever try-locks. The main thread holds the lock for a
 // memcpy, when a project is saved or loaded.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <vector>
 
-#include "harm.h"
+#include "dsp/effects_strip.h"
+#include "engine/layer_sound.h"
+#include "engine/pad_snapshot.h"
+#include "engine/voice_group.h"
+#include "engine/vowel.h"
+#include "music/just_intonation.h"
 struct PadTrack {
   static constexpr int MAXE = 1024, NS = 96, NF = 31, NF3 = 27;
   enum Kind : uint8_t { Catch = 1, LetGo = 2, Transpose = 3 };
@@ -32,7 +41,7 @@ struct PadTrack {
   std::mutex m;
   E e[MAXE];
   int n = 0;
-  Harm::Shot shot[NS];
+  multivoicer::PadSnapshot shot[NS];
   PadTrack() {
     for (auto& s : shot) s.is_used = false;
   }
@@ -101,7 +110,7 @@ struct PadTrack {
       o.shot[i].is_used = shot[i].is_used;
       if (shot[i].is_used)
         std::memcpy(&o.shot[i], &shot[i],
-                    offsetof(Harm::Shot, samples) +
+                    offsetof(multivoicer::PadSnapshot, samples) +
                         sizeof(int16_t) * shot[i].num_samples);
     }
   }
@@ -121,7 +130,7 @@ struct PadTrack {
       b.push_back((uint8_t)e[i].value);
       b.push_back(e[i].shot >= 0);
       if (e[i].shot < 0) continue;
-      const Harm::Shot& s = shot[e[i].shot];
+      const multivoicer::PadSnapshot& s = shot[e[i].shot];
       put(&s.sample_rate, 4);
       put(&s.scale, 4);
       I(s.num_samples);
@@ -242,7 +251,7 @@ struct PadTrack {
       last = x.t;
       if (has) {
         if (ns == NS) return clear(), false;
-        Harm::Shot& s = shot[ns];
+        multivoicer::PadSnapshot& s = shot[ns];
         float f[NF] = {};
         int32_t a[5], u[3] = {1, 0, 1};
         if (!get(&s.sample_rate, 4) || !get(&s.scale, 4) || !get(a, 20) ||
@@ -250,11 +259,11 @@ struct PadTrack {
           return clear(), false;
         if (!fin(&s.sample_rate, 1, 4e5f) || s.sample_rate < 4000 ||
             !fin(&s.scale, 1, 1) || a[0] < 16 ||
-            a[0] > Harm::Shot::kMaxSamples || a[1] < 4 ||
+            a[0] > multivoicer::PadSnapshot::kMaxSamples || a[1] < 4 ||
             a[1] > multivoicer::Vowel::kMaxPeriods || a[2] < 0 ||
-            a[2] > Harm::MAXV || a[3] < -1 || a[3] > 11 ||
-            (a[3] >= 0 && (a[4] < 3 || a[4] > 4)) || !fin(f, nf, 1e5f) ||
-            u[0] < 1 || u[0] > 3 || u[1] < 0 || u[1] > 2)
+            a[2] > multivoicer::VoiceGroup::kMaxVoices || a[3] < -1 ||
+            a[3] > 11 || (a[3] >= 0 && (a[4] < 3 || a[4] > 4)) ||
+            !fin(f, nf, 1e5f) || u[0] < 1 || u[0] > 3 || u[1] < 0 || u[1] > 2)
           return clear(), false;
         s.num_samples = a[0];
         s.num_periods = a[1];
@@ -264,8 +273,8 @@ struct PadTrack {
         auto C = [](float x, float lo, float hi) {
           return std::clamp(x, lo, hi);
         };
-        Harm::Fx& F = s.sound;
-        F = Harm::Fx();
+        multivoicer::LayerSound& F = s.sound;
+        F = multivoicer::LayerSound();
         F.effects = F.auto_effects = multivoicer::EffectsSettings();
         F.auto_gain = 0.9f;
         F.auto_formant_semitones = 0;

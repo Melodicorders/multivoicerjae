@@ -25,6 +25,7 @@ add_library(release_flags STATIC
   ${source}/engine/auto_voices.cc
   ${source}/engine/caught_pad.cc
   ${source}/engine/copy_leveler.cc
+  ${source}/engine/engine.cc
   ${source}/engine/grain_player.cc
   ${source}/engine/just_tuner.cc
   ${source}/engine/layer.cc
@@ -60,6 +61,7 @@ add_executable(unit_tests
   ${source}/engine/auto_voices_test.cc
   ${source}/engine/caught_pad_test.cc
   ${source}/engine/copy_leveler_test.cc
+  ${source}/engine/engine_test.cc
   ${source}/engine/grain_player_test.cc
   ${source}/engine/just_tuner_test.cc
   ${source}/engine/layer_test.cc

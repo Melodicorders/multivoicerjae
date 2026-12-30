@@ -45,9 +45,9 @@ For early testing, please report which OS and DAW you tested on and if there are
 
 The code follows the
 [Google C++ Style Guide](https://google.github.io/styleguide/cppguide.html).
-It is being moved there module by module for 0.0.2: `source/dsp/` and
-`source/music/` are done, `source/engine/` is being taken out of `harm.h`, and the
-rest of `source/` is only formatted so far.
+It is being moved there module by module for 0.0.2: `source/dsp/`,
+`source/music/` and `source/engine/` are done, and the rest of `source/` is only
+formatted so far.
 
 Exceptions to the guide:
 
