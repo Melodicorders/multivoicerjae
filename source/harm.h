@@ -15,6 +15,8 @@
 #include "dsp/effects_strip.h"
 #include "dsp/reverb.h"
 #include "engine/audio_history.h"
+#include "engine/auto_voices.h"
+#include "engine/copy_leveler.h"
 #include "engine/grain_player.h"
 #include "engine/just_tuner.h"
 #include "engine/period_tracker.h"
@@ -107,70 +109,11 @@ struct Harm {
   multivoicer::VoiceGroupSource source;
   Layer live_{{false, &source}}, pad_{{true, &source}};
   multivoicer::Vowel sl[NSL];
-  multivoicer::Random rng2{
-      54321}; /* rng2: for copies of automatic voices, so that neither
-                         the others nor a ringing pad hear the count change */
   Voice ld;
-  Voice iv[18]; /* voice i's copy c is i+6c */
-  multivoicer::Delay echo[6];
-  bool seat[18], listed[18];
-  float shade[18], part[6];
-  struct Even {
-    float want[2], got[2], g[2];
-  } even[6], evenP[6];
-  /* part: what each copy gets of its voice's level. even: see mix */ /* seat,
-                                                                             listed,
-                                                                             shade:
-                                                                             a
-                                                                             voice
-                                                                             as
-                                                                             it
-                                                                             would
-                                                                             be
-                                                                             were
-                                                                             its
-                                                                             lamp
-                                                                             never
-                                                                             out:
-                                                                             there
-                                                                             at
-                                                                             all,
-                                                                             in
-                                                                             the
-                                                                             list,
-                                                                             its
-                                                                             envelope.
-                                                                             The
-                                                                             random
-                                                                             numbers
-                                                                             are
-                                                                             shared,
-                                                                             so
-                                                                             a
-                                                                             dark
-                                                                             voice
-                                                                             draws
-                                                                             its
-                                                                             own
-                                                                             as
-                                                                             long
-                                                                             as
-                                                                             a
-                                                                             lit
-                                                                             one
-                                                                             would;
-                                                                             else
-                                                                             the
-                                                                             others,
-                                                                             and
-                                                                             a
-                                                                             ringing
-                                                                             pad,
-                                                                             would
-                                                                             hear
-                                                                             the
-                                                                             lamp
-                                                                           */
+  multivoicer::CopyLeveler padLevelers[6];  // for the copies of its automatic
+                                            // voices
+  multivoicer::AutoVoices autos{
+      {&source.random, &periods, &history, &window, &live_.group}};
   multivoicer::EffectsStrip inC, chordC, harmC, caughtC, caughtH, padC,
       padS; /* padS: the pad's strip once more, for what a caught pad brought
                into the room */
@@ -183,7 +126,7 @@ struct Harm {
                           microphone, singer, chord, harmonizer, pad */
   multivoicer::PitchCorrector corrector;
   int lastU;
-  float ivD[6], ivAt[6], tw;
+  float tw;
   bool choir;
   uint8_t phys[128]; /* how many times each key is down: overlapping repeats in
                         a clip count twice */
@@ -204,7 +147,7 @@ struct Harm {
   multivoicer::AudioHistory history;
   Harm(float fs_) : fs(std::clamp(fs_, 8000.f, 384000.f)) {
     r44 = 44100 / fs;
-    for (auto& e : echo) e.Prepare(fs);
+    autos.Prepare(fs);
     room_.Prepare(fs);
     roomOn = false;
     reset();
@@ -213,12 +156,10 @@ struct Harm {
     history.Prepare(fs);
     std::memset(sl, 0, sizeof sl);
     std::memset((void*)&ld, 0, sizeof ld);
-    std::memset((void*)iv, 0, sizeof iv);
     n = 0;
     pitch.Prepare(fs, history.coarse_step());
     periods.Prepare(fs);
     source = multivoicer::VoiceGroupSource();
-    rng2 = multivoicer::Random(54321);
     inC.Prepare(fs, 1);
     for (multivoicer::EffectsStrip* c :
          {&chordC, &harmC, &caughtC, &caughtH, &padC, &padS})
@@ -234,12 +175,8 @@ struct Harm {
     lastU = effU();
     choir = p.pan.mode == multivoicer::PanMode::kChoir;
     tw = 0;
-    for (auto& d : ivD) d = 0;
-    for (auto& d : ivAt) d = 69;
-    for (auto& d : seat) d = false;
-    for (auto& d : part) d = 1;
-    for (auto* w : {even, evenP})
-      for (int i = 0; i < 6; i++) w[i] = {{0, 0}, {0, 0}, {1, 1}};
+    autos.Reset();
+    for (auto& leveler : padLevelers) leveler.Prepare(fs);
     hush();
     std::memset(phys, 0, sizeof phys);
     bend = bendT = ref = 0;
@@ -272,9 +209,7 @@ struct Harm {
          from the first at its first catch */
     ld.next_grain = 0;
   }
-  void hush() {
-    for (auto& e : echo) e.Clear();
-  }
+  void hush() { autos.ClearDelays(); }
   // the room falls silent at once, but for 5 ms in which its last value fades,
   // or it would tick
   void empty() {
@@ -312,7 +247,7 @@ struct Harm {
   //    What delays and choruses hold from before is heard on for 5 ms, falling
   bool jumped = false;
   void jump() {
-    for (auto& e : echo) e.Jump();
+    autos.Jump();
     for (multivoicer::EffectsStrip* c :
          {&chordC, &harmC, &caughtC, &caughtH, &padC, &padS})
       c->Jump();
@@ -959,26 +894,6 @@ struct Harm {
   struct K {
     float a, r, s;
   };
-  // Copies sing one pitch, so by chance they add up or cancel for seconds on
-  // end. On either side their sum is held at the power that strangers' voices
-  // would have, with 0.12 s to react and 12 dB to do it in
-  void hold(Even& v, float& l, float& r, float wl, float wr, bool many) {
-    const float w[2] = {wl, wr};
-    float* o[2] = {&l, &r};
-    for (int c = 0; c < 2; c++) {
-      v.want[c] += kv * (w[c] - v.want[c]);
-      v.got[c] += kv * (*o[c] * *o[c] - v.got[c]);
-      if ((n & 15) == 0) {
-        const float t = many ? std::clamp(std::sqrt((v.want[c] + 1e-9f) /
-                                                    (v.got[c] + 1e-9f)),
-                                          0.25f, 4.f)
-                             : 1;
-        v.g[c] =
-            std::fabs(t - v.g[c]) < 1e-4f ? t : v.g[c] + 0.02f * (t - v.g[c]);
-      }
-      *o[c] *= v.g[c];
-    }
-  }
   // one layer, one sample: voices, strip, fader, added to the output
   void mix(Layer& Y, const Fx& f, const K& k, bool pad, float& L, float& R) {
     float yl = 0, yr = 0, fl = 0, fr = 0, cp[6][4];
@@ -1042,63 +957,12 @@ struct Harm {
     if (evs)
       for (int e = 0; e < 6; e++)
         if (evs >> e & 1) {
-          hold(evenP[e], cp[e][0], cp[e][1], cp[e][2], cp[e][3], true);
+          padLevelers[e].Process(cp[e][2], cp[e][3], true, n, cp[e][0],
+                                 cp[e][1]);
           fl += cp[e][0];
           fr += cp[e][1];
         }
-    if (!pad)
-      for (int i = 0; i < 6; i++) {
-        multivoicer::Delay& e = echo[i];
-        float l = 0, r = 0, wl = 0, wr = 0;
-        int any = 0;
-        for (int j = i; j < 18; j += 6) {
-          Voice& q = iv[j];
-          if (seat[j]) {
-            if (!q.is_on && (n & 63) == 0)
-              (j < 6 ? source.random : rng2).Next();
-            shade[j] +=
-                (listed[j] ? k.a : k.r) * ((listed[j] ? 1.f : 0.f) - shade[j]);
-            if (!listed[j] && shade[j] < 1e-4f) seat[j] = false;
-          }
-          if (!q.is_on) continue;
-          if ((n & 15) == 0 || q.pan == multivoicer::kNoPan)
-            Y.group.UpdateVoice(rules(), n, q);
-          if (n >= q.next_grain) {
-            const float at = ivAt[i];
-            emitLive(
-                q,
-                std::log2(440.f) +
-                    (keep(at + q.drift * (1 - q.just_share) * f.drift * 0.01f) -
-                     69) /
-                        12,
-                std::exp2((at - 57) * p.formantTrack / 12 + f.hformant / 12 +
-                          q.formant_offset),
-                false);
-          }
-          if ((n & 63) == 0)
-            multivoicer::UpdateDrift(fs, j < 6 ? source.random : rng2, q);
-          multivoicer::UpdateEnvelope(k.a, k.r, q);
-          if (q.is_on) {
-            any++;
-            const float s = sum(q) * q.envelope * q.level * 1.2f;
-            l += s * q.pan_gains[0];
-            r += s * q.pan_gains[1];
-            wl += s * q.pan_gains[0] * (s * q.pan_gains[0]);
-            wr += s * q.pan_gains[1] * (s * q.pan_gains[1]);
-          }
-        }
-        if (any > 1 || copies(i) > 1 || even[i].g[0] != 1 || even[i].g[1] != 1)
-          hold(even[i], l, r, wl, wr, any > 1);
-        if (any || e.IsRinging()) {
-          if ((n & 15) == 0 || e.IsAtStart())
-            e.SetDelay(
-                (int)std::lround(p.iv[i].delay * p.rangeDelay * 0.001f * fs));
-          e.Process(l, r);
-          fl += l;
-          fr += r;
-        } else
-          e.Clear();
-      }  // a voice that has gone off is followed until its tail is over
+    if (!pad) autos.Process(n, fl, fr);
     Y.group.Update(ended, rules(), n);
     if (act) Y.nSm += 0.0003f * r44 * (act - Y.nSm);
     Y.gain += 0.004f * r44 * (f.gain - Y.gain);
@@ -1170,32 +1034,32 @@ struct Harm {
     const float m = std::max(std::fabs(a), std::fabs(b));
     if (m > peak[i]) peak[i] = m;
   }
-  bool in(int o) const { return multivoicer::IsInScale(p.scaleMask, o); }
-  bool seven() const { return multivoicer::NumNotes(p.scaleMask) == 7; }
-  int ivTarget(int i) const {
-    const int
-        s = p.iv[i].semis,
-        at =
-            p.quantize && p.tuneLead
-                ? corrector.note()
-                : corrector
-                      .scale_note(); /* quantized, it stands on the note the singer
-                                    is moved to */
-    if (!p.diatonic || !s) return at + s;
-    const int d = s < 0 ? -1 : 1;
-    if (seven()) {
-      int o = at;
-      for (int k = std::abs(multivoicer::GenericSteps(s)); k > 0; k--) do
-          o += d;
-        while (!in(o));
-      return o;
+  multivoicer::AutoSettings autoSettings(const Fx& f, float attack,
+                                         float release) const {
+    multivoicer::AutoSettings s = {};
+    for (int i = 0; i < multivoicer::AutoSettings::kNumVoices; i++) {
+      const Params::Iv& v = p.iv[i];
+      s.voices[i] = {v.on && p.harmOn,
+                     v.active,
+                     v.semis,
+                     v.pan,
+                     v.gain,
+                     v.delay * p.rangeDelay,
+                     std::clamp(v.copies, 1, 3)};
     }
-    for (int k = 0; k < 12; k++) {
-      if (at + s - d * k != at && in(at + s - d * k)) return at + s - d * k;
-      if (in(at + s + d * k)) return at + s + d * k;
-    }
-    return at + s;
-  }  // the nearest note of the scale, the one nearer the singer if two are
+    s.pan_range = p.rangePan;
+    s.is_quantized = p.quantize;
+    s.is_singer_corrected = p.tuneLead;
+    s.is_diatonic = p.diatonic;
+    s.vibrato = p.follow;
+    s.attack = attack;
+    s.release = release;
+    s.drift_cents = f.drift;
+    s.formant_tracking = p.formantTrack;
+    s.formant_semitones = f.hformant;
+    s.rules = rules();
+    return s;
+  }
   multivoicer::CorrectionSettings correction() const {
     int mask = p.scaleMask;
     if (p.tuneKeys) {
@@ -1207,96 +1071,7 @@ struct Harm {
     return {p.tuneLead, mask,      p.scaleMask, p.tuneMs,
             p.amount,   p.vibrato, p.hold};
   }
-  void follow16() {
-    corrector.Update(correction(), leadTriad, ref, pitch, periods, n);
-    const bool fresh = corrector.was_silent();
-    const float leadOut = corrector.pitch(), vib = corrector.wobble();
-    if (pitch.voiced()) {
-      const float kg = 1 - std::exp(-16 / (0.02f * fs));
-      for (int i = 0; i < 6; i++) {
-        const float d = (float)(ivTarget(i) - corrector.scale_note());
-        ivD[i] = fresh || !iv[i].is_on ? d : ivD[i] + kg * (d - ivD[i]);
-      }
-    }
-    // Quantize: the note itself, with the singer's vibrato, as deep as a
-    // chord's voice has it, in place of a line parallel to the singer's. The
-    // chord's own measure of it (vibrato_octaves) takes a leap for a wobble and
-    // needs 0.4 s to settle; the slow line starts anew with each note. It glides there with
-    // a time constant of 3 ms, within 10 cents in 15 ms after a leap. ivD
-    // follows, so that switching off starts from here
-    if (p.quantize) {
-      const float kq = 1 - std::exp(-16 / (0.003f * fs));
-      for (int i = 0; i < 6; i++) {
-        const int o = ivTarget(i);
-        const bool in3 = multivoicer::IsInTriad(o, leadTriad);
-        for (int j = i; j < 18; j += 6) iv[j].is_just = in3;
-        const float to =
-            keep(o + ref + multivoicer::SemitonesFromEqual(o, leadTriad) +
-                 p.follow * 0.48f * std::tanh(vib / 0.48f));
-        ivAt[i] = fresh || !iv[i].is_on ? to : ivAt[i] + kq * (to - ivAt[i]);
-        ivD[i] = ivAt[i] - leadOut;
-      }
-    } else {
-      for (auto& q : iv) q.is_just = false;
-      for (int i = 0; i < 6; i++) ivAt[i] = leadOut + ivD[i];
-    }
-    // each copy starts a part of a period after the first, the two sides the
-    // same distance from the middle, so that none of three leans on another
-    for (int i = 0; i < 6; i++) {
-      float top = 0, all = 0;
-      for (int j = i; j < 18; j += 6)
-        if (iv[j].is_on) {
-          top = std::max(top, iv[j].envelope);
-          all += iv[j].envelope * iv[j].envelope;
-        }
-      const float to =
-          top > 1e-3f ? std::sqrt(top * top / all) : share(copies(i));
-      part[i] = std::fabs(to - part[i]) < 1e-4f
-                    ? to
-                    : part[i] + 0.05f * (to - part[i]);
-    }  // by how far each has come up or died away
-    for (int j = 0; j < 18; j++) {
-      Voice& q = iv[j];
-      const int i = j % 6, c = j / 6;
-      const Params::Iv& s = p.iv[i];
-      const bool on = s.on && p.harmOn && c < copies(i);
-      if (on && !seat[j]) {
-        if (c) std::swap(source.random, rng2);
-        initVoice(q, 60, c, copies(i), 60);
-        if (c) {
-          std::swap(source.random, rng2);
-          q.delay_seconds = c == 1 ? 0.012f : 0.021f;
-        }
-        q.envelope = shade[j] = 0;
-        q.is_auto = seat[j] = true;
-        if (c)
-          q.next_grain = std::max(iv[i].next_grain, (double)n) +
-                         (c == 1 ? 0.19 : 0.81) * fs /
-                             (440 * std::exp2((ivAt[i] - 69) / 12));
-      }
-      listed[j] = on;
-      if (on && s.active) {
-        if (!q.is_on) q.pan = multivoicer::kNoPan;
-        q.is_on = q.is_held = true;
-      } else
-        q.is_held = false;
-      if (!on && !q.is_on) continue;
-      q.level += 0.05f * (s.gain * part[i] - q.level);
-      if (c < copies(i)) q.auto_pan = beside(i, c, copies(i));
-    }
-  }
-  int copies(int i) const { return std::clamp(p.iv[i].copies, 1, 3); }
-  static float share(int c) {
-    static const float w[4] = {1, 1, 0.70710678f, 0.57735027f};
-    return w[c];
-  }  // together as loud as one
-  float beside(int i, int k, int c) const {
-    static const float d[4][3] = {
-        {0, 0, 0}, {0, 0, 0}, {-0.35f, 0.35f, 0}, {0, 0.35f, -0.35f}};
-    return c == 1 ? p.iv[i].pan * p.rangePan
-                  : std::clamp((p.iv[i].pan + d[c][k]) * p.rangePan, -1.f, 1.f);
-  }
-  float kj = 0, kv = 0;
+  float kj = 0;
   void process(const float* x, float* L, float* R, int N) {
     jumped = false;
     if (roomOn) room_.SetShape(p.decay, p.roomTone);
@@ -1304,7 +1079,6 @@ struct Harm {
     revoice();
     padPan();
     kj = 1 - std::exp(-16 / (0.02f * fs));
-    kv = 1 - std::exp(-1 / (0.12f * fs));
     const float refT =
         p.refHz == 440
             ? 0
@@ -1318,6 +1092,7 @@ struct Harm {
     Fx fl = liveFx(), fp = padFx();
     const K kl{coef(p.attackMs / 2.2f, fs), coef(p.releaseMs / 2.2f, fs), 0},
         kq{coef(p.padInMs / 2.2f, fs), coef(p.padOutMs / 2.2f, fs), 0};
+    autos.Set(autoSettings(fl, kl.a, kl.r));
     inC.SetTarget(p.fx);
     chordC.SetTarget(fl.fx);
     harmC.SetTarget(fl.hfx);
@@ -1365,7 +1140,8 @@ struct Harm {
             }
           }
         }
-        follow16();
+        corrector.Update(correction(), leadTriad, ref, pitch, periods, n);
+        autos.Follow(corrector, pitch.voiced(), leadTriad, ref, n);
       }
       for (int k = 0; k < 4; k++) glide(sendG[k], p.send[k]);
       inRoom[0] = inRoom[1] = 0;

@@ -22,6 +22,8 @@ add_library(release_flags STATIC
   ${source}/dsp/gate.cc
   ${source}/dsp/reverb.cc
   ${source}/engine/audio_history.cc
+  ${source}/engine/auto_voices.cc
+  ${source}/engine/copy_leveler.cc
   ${source}/engine/grain_player.cc
   ${source}/engine/just_tuner.cc
   ${source}/engine/period_tracker.cc
@@ -30,6 +32,7 @@ add_library(release_flags STATIC
   ${source}/engine/pitch_line.cc
   ${source}/engine/voice.cc
   ${source}/engine/voice_group.cc
+  ${source}/music/interval.cc
   ${source}/music/nearest_note.cc)
 target_include_directories(release_flags PUBLIC ${source} ${CMAKE_SOURCE_DIR})
 target_compile_definitions(release_flags PUBLIC _USE_MATH_DEFINES)
@@ -48,6 +51,8 @@ add_executable(unit_tests
   ${source}/dsp/gate_test.cc
   ${source}/dsp/reverb_test.cc
   ${source}/engine/audio_history_test.cc
+  ${source}/engine/auto_voices_test.cc
+  ${source}/engine/copy_leveler_test.cc
   ${source}/engine/grain_player_test.cc
   ${source}/engine/just_tuner_test.cc
   ${source}/engine/period_tracker_test.cc

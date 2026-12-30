@@ -1092,9 +1092,9 @@ class Multivoicer : public MvPlugin {
             : 0,
         rx);
     for (int i = 0; i < 3 * kIvN; i++) {
-      const auto& x = h->iv[i];
+      const auto& x = h->autos.voice(i % kIvN, i / kIvN);
       auto& s = snap.v[96 + i];
-      s.pitch.store(h->ivAt[i % kIvN] - h->ref, rx);
+      s.pitch.store(h->autos.pitch(i % kIvN) - h->ref, rx);
       s.pan.store(x.pan == multivoicer::kNoPan ? 0 : x.pan, rx);
       s.level.store(h->pitch.voiced() ? x.envelope * x.level : 0, rx);
       s.state.store(x.is_on && h->corrector.is_singing() ? 4 : 0, rx);

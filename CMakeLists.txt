@@ -53,6 +53,8 @@ dpf_add_plugin(Multivoicer
             source/dsp/gate.cc
             source/dsp/reverb.cc
             source/engine/audio_history.cc
+            source/engine/auto_voices.cc
+            source/engine/copy_leveler.cc
             source/engine/grain_player.cc
             source/engine/just_tuner.cc
             source/engine/period_tracker.cc
@@ -61,6 +63,7 @@ dpf_add_plugin(Multivoicer
             source/engine/pitch_line.cc
             source/engine/voice.cc
             source/engine/voice_group.cc
+            source/music/interval.cc
             source/music/nearest_note.cc
   FILES_UI source/UI.cpp)
 target_include_directories(Multivoicer PUBLIC source)
