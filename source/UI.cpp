@@ -139,7 +139,7 @@ class MvUI : public UI {
     Color c;
     int sub;
   };
-  float v[kCount], hv[kCount];
+  float v[kNumParameters], hv[kNumParameters];
   MvPlugin* const plug;
   std::vector<Item> items;
   int f5 = -1, f6 = -1;
@@ -212,7 +212,7 @@ class MvUI : public UI {
   int scale_() const {
     return std::clamp((int)std::lround(v[kScale]), 0, kNumScales - 1);
   }
-  bool semi() const { return v[kWheel] > .5f; }
+  bool semi() const { return v[kWheelOrder] > .5f; }
   int mask() const {
     const int s = scale_();
     return s == kCustomScale ? (int)std::lround(v[kScaleMask]) | 1
@@ -222,19 +222,19 @@ class MvUI : public UI {
     return mask() >> ((((midi - key()) % 12) + 12) % 12) & 1;
   }
   static int formantOf(int t) {
-    static const int q[3] = {kFormant, kHarmFormant, kPadFormant};
+    static const int q[3] = {kFormant, kAutoFormant, kPadFormant};
     return q[t];
   }
   static int stripOf(int t) {
-    static const int q[3] = {kCFxOn, kHFxOn, kPFxOn};
+    static const int q[3] = {kChordEffectsOn, kAutoEffectsOn, kPadEffectsOn};
     return q[t];
   }
   static int chorusOf(int t) {
-    static const int q[3] = {kCChorus, kHChorus, kPChorus};
+    static const int q[3] = {kChordChorus, kAutoChorus, kPadChorus};
     return q[t];
   }
   static int modelOf(int t) {
-    static const int q[3] = {kCModel, kHModel, kPModel};
+    static const int q[3] = {kChordDriveModel, kAutoDriveModel, kPadDriveModel};
     return q[t];
   }
   static Color colorOf(int t) {
@@ -251,39 +251,43 @@ class MvUI : public UI {
       items.push_back({p, k, b, l, c, sub});
     };
     // the microphone, in the order the sound passes: two rows of four
-    add(kFxOn, ROCK, {LX + LW - 56, 42, 42, 22}, "", kYou);
+    add(kInputEffectsOn, ROCK, {LX + LW - 56, 42, 42, 22}, "", kYou);
     {
       struct F {
         int p, sub;
         const char* l;
       };
       static const F f[8] = {
-          {kGate, -1, "Gate"},         {kComp, kRatio, "Compress"},
-          {kDeess, -1, "De-ess"},      {kDrive, -2, "Drive"},
-          {kHp, -1, "High-pass"},      {kLp, -1, "Low-pass"},
-          {kLow, kLowHz, "Low boost"}, {kHigh, kHighHz, "High boost"}};
+          {kInputGate, -1, "Gate"},
+          {kInputThreshold, kInputRatio, "Compress"},
+          {kInputDeEss, -1, "De-ess"},
+          {kInputDrive, -2, "Drive"},
+          {kInputHighPass, -1, "High-pass"},
+          {kInputLowPass, -1, "Low-pass"},
+          {kInputLowBoost, kInputLowBoostHz, "Low boost"},
+          {kInputHighBoost, kInputHighBoostHz, "High boost"}};
       for (int i = 0; i < 8; i++) {
         const float x = LX + 50 + (i % 4) * 94.7f, y = 100 + (i / 4) * 94;
         K(f[i].p, x, y, 20, f[i].l, kYou, f[i].sub >= 0 ? f[i].sub : -1);
         if (f[i].sub >= 0)
           add(f[i].sub, CELL, {x - 34, y + 45, 68, 17}, "", kYou);
         if (f[i].sub == -2)
-          add(kModel, MODEL, {x - 42, y + 44, 84, 20}, "", kYou);
+          add(kInputDriveModel, MODEL, {x - 42, y + 44, 84, 20}, "", kYou);
       }
     }
     // tuning
-    add(kTune, ROCK, {LX + LW - 56, 278, 42, 22}, "", kYou);
-    add(kRefHz, CELL, {LX + LW - 158, 279, 90, 20}, "A4", kYou);
+    add(kTuneOn, ROCK, {LX + LW - 56, 278, 42, 22}, "", kYou);
+    add(kReferenceHz, CELL, {LX + LW - 158, 279, 90, 20}, "A4", kYou);
     add(kScale, MENU, {LX + 254, 312, LW - 268, 30}, "", kYou);
-    add(kWheel, SEG, {LX + 254, 348, LW - 268, 24}, "", kYou);
+    add(kWheelOrder, SEG, {LX + 254, 348, LW - 268, 24}, "", kYou);
     {
-      const int q[4] = {kTuneMs, kTuneAmount, kTuneVib, kTuneHold};
+      const int q[4] = {kTuneSpeed, kTuneAmount, kTuneVibrato, kTuneHold};
       const char* l[4] = {"Speed", "Amount", "Vibrato", "Stickiness"};
       for (int i = 0; i < 4; i++)
         K(q[i], LX + 283 + (i % 2) * 61, 412 + (i / 2) * 76, 19, l[i], kYou);
     }
-    add(kTuneTo, SEG, {LX + 16, 572, 208, 26}, "", kYou);
-    add(kJust, ROCK, {LX + 242, 574, 42, 22}, "Just triads", kYou);
+    add(kTuneTarget, SEG, {LX + 16, 572, 208, 26}, "", kYou);
+    add(kJustTriads, ROCK, {LX + 242, 574, 42, 22}, "Just triads", kYou);
     // the keyboard
     add(kTranspose, STEP, {LX + 16, 680, 134, 34}, "Transpose", kKeys);
     add(kControlKeys, ROCK, {LX + 174, 660, 42, 22}, "Commands", kKeys);
@@ -293,34 +297,34 @@ class MvUI : public UI {
     add(kRelease, CELL, {chordB.x + chordB.w - 126, chordB.y + 92, 114, 20},
         "Release", kLive);
     K(kSlide, chordB.x + 46, chordB.y + 148, 21, "Slide", kLive);
-    add(kMaxSlide, SEG, {chordB.x + 92, chordB.y + 136, 154, 24},
+    add(kSlideLimit, SEG, {chordB.x + 92, chordB.y + 136, 154, 24},
         "No farther than", kLive);
-    K(kFollow, chordB.x + 148, chordB.y + 223, 15, "Follow you", kLive);
+    K(kVibrato, chordB.x + 148, chordB.y + 223, 15, "Follow you", kLive);
     K(kDrift, chordB.x + 214, chordB.y + 223, 15, "Drift", kLive);
     add(kCopies, SEG, {chordB.x + 12, chordB.y + 224, 90, 24}, "Voices per key",
         kLive);
-    add(kHarmOn, ROCK, {harmB.x + harmB.w - 56, 42, 42, 22}, "", kHarm);
-    add(kQuantize, ROCK, {harmB.x + 14, harmB.y + 230, 42, 22}, "Quantize",
+    add(kAutoOn, ROCK, {harmB.x + harmB.w - 56, 42, 42, 22}, "", kHarm);
+    add(kAutoQuantize, ROCK, {harmB.x + 14, harmB.y + 230, 42, 22}, "Quantize",
         kHarm);
-    add(kIvSpread, CELL, {harmB.x + 130, harmB.y + 222, 120, 19}, "Spread",
+    add(kAutoPanRange, CELL, {harmB.x + 130, harmB.y + 222, 120, 19}, "Spread",
         kHarm);
-    add(kIvLate, CELL, {harmB.x + 130, harmB.y + 241, 120, 19}, "Delay range",
-        kHarm);
+    add(kAutoDelayRange, CELL, {harmB.x + 130, harmB.y + 241, 120, 19},
+        "Delay range", kHarm);
     // the shape of the space
     add(kPanMode, PAN, {MX + MW - 134, 318, 120, 28}, "", kText);
     if (mode() == 0)
       add(kWidth, CELL, {MX + MW - 226, 320, 82, 24}, "Width", kText);
     else {
       add(kPanStart, CELL, {MX + MW - 420, 320, 84, 24}, "From", kText);
-      add(kPanMin, CELL, {MX + MW - 334, 320, 82, 24}, "Floor", kText);
+      add(kPanFloor, CELL, {MX + MW - 334, 320, 82, 24}, "Floor", kText);
       add(kPanSlope, CELL, {MX + MW - 250, 320, 108, 24}, "Slope", kText);
     }
     // the pad
-    add(kPadIn, CELL, {RX + 14, padB.y + 176, 126, 20}, "Attack", kHeld);
-    add(kPadOut, CELL, {RX + RW - 140, padB.y + 176, 126, 20}, "Release",
+    add(kPadAttack, CELL, {RX + 14, padB.y + 176, 126, 20}, "Attack", kHeld);
+    add(kPadRelease, CELL, {RX + RW - 140, padB.y + 176, 126, 20}, "Release",
         kHeld);
     {
-      const int q[3] = {kPadLen, kPadMotion, kPadWidth};
+      const int q[3] = {kPadLength, kPadMotion, kPadWidth};
       const char* l[3] = {"Loop", "Motion", "Width"};
       for (int i = 0; i < 3; i++)
         K(q[i], RX + 62 + i * 108, padB.y + 223, 17, l[i], kHeld);
@@ -353,13 +357,13 @@ class MvUI : public UI {
       }
     }
     {
-      const int q[4] = {kLead, kVoices, kHarmLevel, kPadLevel};
+      const int q[4] = {kSingerLevel, kChordLevel, kAutoLevel, kPadLevel};
       const char* l[4] = {"You", "MIDI", "Auto", "Pad"};
       const Color c[4] = {kYou, kLive, kHarm, kHeld};
       for (int i = 0; i < 4; i++) {
         add(q[i], FADER, {RX + 14, 636 + i * 27.f, RW - 58, 26}, l[i], c[i],
             i + 1);
-        add(kRoomYou + i, SEND, {RX + RW - 42, 637 + i * 27.f, 28, 24}, "",
+        add(kSingerRoom + i, SEND, {RX + RW - 42, 637 + i * 27.f, 28, 24}, "",
             c[i]);
       }
       add(kRoomDecay, CELL, {RX + 84, 750, 112, 20}, "Decay", kText);
@@ -388,8 +392,8 @@ class MvUI : public UI {
   bool split() const { return plug && plug->snap.saved.load(rx) > 0; }
   int rows(int* r) const {
     int n = 0;
-    for (int i = 0; i < kIvN; i++)
-      if (v[ivp(i, 0)] > .5f) r[n++] = i;
+    for (int i = 0; i < kNumAutoVoices; i++)
+      if (v[AutoVoiceParameter(i, 0)] > .5f) r[n++] = i;
     return n;
   }
   Box rowB(int k) const {
@@ -413,7 +417,7 @@ class MvUI : public UI {
   // the pop-up stands left of its row, over the MIDI panel, so that every row
   // stays in reach
   int rowOf(int voice) const {
-    int r[kIvN];
+    int r[kNumAutoVoices];
     const int n = rows(r);
     for (int k = 0; k < n; k++)
       if (r[k] == voice) return k;
@@ -440,58 +444,68 @@ class MvUI : public UI {
     return {b.x + 176, b.y + 82, 50, 20};
   }
   // ================================================================ values
-  static bool isInt(int i) { return defs[i].hints & kParameterIsInteger; }
+  static bool isInt(int i) {
+    return kParameters[i].hints & kParameterIsInteger;
+  }
   static bool down(int i) {
-    return i == kComp;
+    return i == kInputThreshold;
   }  // the knob turns toward the lower number, since that is more of it
   static bool isLp(int i) {
-    return i == kLp || i == kPLp || i == kCLp || i == kHLp;
+    return i == kInputLowPass || i == kPadLowPass || i == kChordLowPass ||
+           i == kAutoLowPass;
   }
   static bool isHp(int i) {
-    return i == kHp || i == kPHp || i == kCHp || i == kHHp;
+    return i == kInputHighPass || i == kPadHighPass || i == kChordHighPass ||
+           i == kAutoHighPass;
   }
   static bool isDrive(int i) {
-    return i == kDrive || i == kPDrive || i == kCDrive || i == kHDrive;
+    return i == kInputDrive || i == kPadDrive || i == kChordDrive ||
+           i == kAutoDrive;
   }
   static bool isShelf(int i) {
-    return i == kLow || i == kHigh || i == kPLow || i == kPHigh || i == kCLow ||
-           i == kCHigh || i == kHLow || i == kHHigh;
+    return i == kInputLowBoost || i == kInputHighBoost || i == kPadLowBoost ||
+           i == kPadHighBoost || i == kChordLowBoost || i == kChordHighBoost ||
+           i == kAutoLowBoost || i == kAutoHighBoost;
   }
   static bool isFormant(int i) {
-    return i == kFormant || i == kHarmFormant || i == kPadFormant;
+    return i == kFormant || i == kAutoFormant || i == kPadFormant;
   }
   static int modelFor(int drive) {
-    return drive == kDrive    ? kModel
-           : drive == kPDrive ? kPModel
-           : drive == kCDrive ? kCModel
-                              : kHModel;
+    return drive == kInputDrive   ? kInputDriveModel
+           : drive == kPadDrive   ? kPadDriveModel
+           : drive == kChordDrive ? kChordDriveModel
+                                  : kAutoDriveModel;
   }
   static bool isStage(int i) {
-    return isLp(i) || isHp(i) || isDrive(i) || isShelf(i) || i == kGate ||
-           i == kDeess || i == kComp || isChorus(i);
+    return isLp(i) || isHp(i) || isDrive(i) || isShelf(i) || i == kInputGate ||
+           i == kInputDeEss || i == kInputThreshold || isChorus(i);
   }
-  static bool isChorus(int i) { return i >= kCChorus && i <= kPChorus; }
-  static bool isSend(int i) { return i >= kRoomYou && i <= kRoomPad; }
+  static bool isChorus(int i) { return i >= kChordChorus && i <= kPadChorus; }
+  static bool isSend(int i) { return i >= kSingerRoom && i <= kPadRoom; }
   bool dead(int i) const {
     if (isChorus(i))
-      return v[i == kCChorus ? kCFxOn : i == kHChorus ? kHFxOn : kPFxOn] < .5f;
+      return v[i == kChordChorus  ? kChordEffectsOn
+               : i == kAutoChorus ? kAutoEffectsOn
+                                  : kPadEffectsOn] < .5f;
     if (i == kRoomDecay || i == kRoomTone)
-      return v[kRoomYou] + v[kRoomMidi] + v[kRoomAuto] + v[kRoomPad] < .5f;
-    if (i == kQuantize || i == kIvSpread || i == kIvLate)
-      return v[kHarmOn] < .5f;
-    if (i >= kGate && i <= kLp) return v[kFxOn] < .5f;
-    if (i >= kPHp && i <= kPLp) return v[kPFxOn] < .5f;
-    if (i >= kCHp && i <= kCModel) return v[kCFxOn] < .5f;
-    if (i >= kHHp && i <= kHModel) return v[kHFxOn] < .5f;
-    if (i == kModel) return v[kFxOn] < .5f;
-    if (i == kPModel) return v[kPFxOn] < .5f;
-    if (i == kTuneMs || (i >= kTuneAmount && i <= kTuneTo))
-      return v[kTune] < .5f;
-    if (i == kMaxSlide) return v[kSlide] < 10;
+      return v[kSingerRoom] + v[kChordRoom] + v[kAutoRoom] + v[kPadRoom] < .5f;
+    if (i == kAutoQuantize || i == kAutoPanRange || i == kAutoDelayRange)
+      return v[kAutoOn] < .5f;
+    if (i >= kInputGate && i <= kInputLowPass) return v[kInputEffectsOn] < .5f;
+    if (i >= kPadHighPass && i <= kPadLowPass) return v[kPadEffectsOn] < .5f;
+    if (i >= kChordHighPass && i <= kChordDriveModel)
+      return v[kChordEffectsOn] < .5f;
+    if (i >= kAutoHighPass && i <= kAutoDriveModel)
+      return v[kAutoEffectsOn] < .5f;
+    if (i == kInputDriveModel) return v[kInputEffectsOn] < .5f;
+    if (i == kPadDriveModel) return v[kPadEffectsOn] < .5f;
+    if (i == kTuneSpeed || (i >= kTuneAmount && i <= kTuneTarget))
+      return v[kTuneOn] < .5f;
+    if (i == kSlideLimit) return v[kSlide] < 10;
     return false;
   }
   static float toU(int i, float x) {
-    const D& d = defs[i];
+    const D& d = kParameters[i];
     if (i == kSlide) return std::pow(x / 1000, 1 / 2.2f);
     float u = (d.hints & kParameterIsLogarithmic)
                   ? std::log(x / d.lo) / std::log(d.hi / d.lo)
@@ -500,7 +514,7 @@ class MvUI : public UI {
   }
   static float fromU(int i, float u) {
     u = std::clamp(u, 0.f, 1.f);
-    const D& d = defs[i];
+    const D& d = kParameters[i];
     if (i == kSlide) {
       const float x = 1000 * std::pow(u, 2.2f);
       return x < 10 ? 0 : x;
@@ -527,8 +541,8 @@ class MvUI : public UI {
       std::snprintf(b, 32, f, q);
       return std::string(b);
     };
-    if (i >= kIv && i < kIv + 24) {
-      const int w = (i - kIv) % 4;
+    if (i >= kAutoVoices && i < kAutoVoices + 24) {
+      const int w = (i - kAutoVoices) % 4;
       if (w == 2)
         return !n ? "Centre" : F(n < 0 ? "L %.0f" : "R %.0f", std::abs(n));
       if (w == 3) return x <= -39.5f ? "Off" : F("%+.1f dB", x);
@@ -536,16 +550,17 @@ class MvUI : public UI {
     }
     if (isHp(i)) return x < 20.5f ? "Off" : hz(x);
     if (isLp(i)) return x > 19900 ? "Off" : hz(x);
-    if (isDrive(i) || i == kDeess || isChorus(i) || isSend(i))
+    if (isDrive(i) || i == kInputDeEss || isChorus(i) || isSend(i))
       return x < .5f ? "Off" : F("%.0f%%", x);
     if (isShelf(i)) return std::fabs(x) < .05f ? "Off" : F("%+.1f dB", x);
     if (isFormant(i)) return std::fabs(x) < .05f ? "As sung" : F("%+.1f st", x);
-    if (i >= kIvDelay && i < kIvDelay + kIvN) return F("%.0f ms", x);
+    if (i >= kAutoVoiceDelay && i < kAutoVoiceDelay + kNumAutoVoices)
+      return F("%.0f ms", x);
     switch (i) {
-      case kRefHz:
+      case kReferenceHz:
         return F(std::fabs(x - n) < .05f ? "%.0f Hz" : "%.1f Hz", x);
-      case kIvSpread:
-      case kIvLate:
+      case kAutoPanRange:
+      case kAutoDelayRange:
       case kRoomTone:
         return F("%.0f%%", x);
       case kRoomDecay:
@@ -553,13 +568,13 @@ class MvUI : public UI {
       case kSlide:
         return x < 10 ? "Re-attack" : F("%.0f ms", x);
       case kWidth:
-      case kPanMin:
+      case kPanFloor:
         return F("%.0f%%", x);
       case kPanSlope:
         return F("%.0f%%/oct", x);
-      case kVoices:
-      case kLead:
-      case kHarmLevel:
+      case kChordLevel:
+      case kSingerLevel:
+      case kAutoLevel:
       case kPadLevel:
         return x <= -39.5f ? "Off" : F("%+.1f dB", x);
       case kDrift:
@@ -567,33 +582,33 @@ class MvUI : public UI {
         return F("%.0f cents", x);
       case kAttack:
       case kRelease:
-      case kTuneMs:
-      case kPadIn:
-      case kPadOut:
-      case kPadLen:
+      case kTuneSpeed:
+      case kPadAttack:
+      case kPadRelease:
+      case kPadLength:
         return x < 999.5f ? F("%.0f ms", x) : F("%.1f s", x / 1000);
-      case kFollow:
+      case kVibrato:
       case kTuneAmount:
-      case kTuneVib:
+      case kTuneVibrato:
         return F("%.0f%%", x);
       case kPadWidth:
         return n == 100 ? "As caught" : F("%.0f%%", x);
       case kPadMotion:
         return !n ? "Still" : F("%.0f%%", x);
-      case kGate:
+      case kInputGate:
         return x <= -79.5f ? "Off" : F("%.0f dB", x);
-      case kComp:
+      case kInputThreshold:
         return x > -.5f ? "Off" : F("%.0f dB", x);
-      case kRatio:
+      case kInputRatio:
         return F("%.1f : 1", x);
-      case kLowHz:
-      case kHighHz:
-      case kPLowHz:
-      case kPHighHz:
-      case kCLowHz:
-      case kCHighHz:
-      case kHLowHz:
-      case kHHighHz:
+      case kInputLowBoostHz:
+      case kInputHighBoostHz:
+      case kPadLowBoostHz:
+      case kPadHighBoostHz:
+      case kChordLowBoostHz:
+      case kChordHighBoostHz:
+      case kAutoLowBoostHz:
+      case kAutoHighBoostHz:
         return hz(x);
       case kPanStart:
         return noteName(n, 0, 1);
@@ -612,17 +627,17 @@ class MvUI : public UI {
   static float neutral(int i) {
     if (isShelf(i) || isFormant(i)) return .5f;
     if (isLp(i)) return 1;
-    if (i == kPadWidth) return toU(i, defs[i].def);
+    if (i == kPadWidth) return toU(i, kParameters[i].def);
     return 0;
   }
   void set(int i, float x) {
-    x = std::clamp(x, defs[i].lo, defs[i].hi);
+    x = std::clamp(x, kParameters[i].lo, kParameters[i].hi);
     if (i == kTranspose && plug) plug->uiCommand.store(3, rx);
     if (x == v[i]) return;
     v[i] = hv[i] = x;
-    if (plug && remembered(i)) plug->post(i, x);
+    if (plug && IsRemembered(i)) plug->post(i, x);
     setParameterValue(i, x);
-    if (i == kCLp && v[kTone] < 99.5f) once(kTone, 100);
+    if (i == kChordLowPass && v[kRetiredTone] < 99.5f) once(kRetiredTone, 100);
     if (i == kPanMode) layout();
     repaint();
   }
@@ -639,26 +654,29 @@ class MvUI : public UI {
   }
   bool busy(int i) const {
     return i == drag || i == edit || (env && i == envParam(env)) ||
-           (gem >= 0 && (i == ivp(gem, 1) || i == ivp(gem, 2))) ||
-           (reeling && i == ivp(pop, 1)) || (wheelDrag && i == kKey) ||
-           (grip && (grip == 1 ? i == kPanStart || i == kPanMin
+           (gem >= 0 && (i == AutoVoiceParameter(gem, 1) ||
+                         i == AutoVoiceParameter(gem, 2))) ||
+           (reeling && i == AutoVoiceParameter(pop, 1)) ||
+           (wheelDrag && i == kKey) ||
+           (grip && (grip == 1 ? i == kPanStart || i == kPanFloor
                                : i == kPanSlope || i == kWidth));
   }
   bool follow() {
     const bool r = rules();
     bool go = false, shape = false;
     if (!r && ruled)
-      for (int i = 0; i < kCount; i++)
-        if (remembered(i)) parameterChanged(i, hv[i]);
+      for (int i = 0; i < kNumParameters; i++)
+        if (IsRemembered(i)) parameterChanged(i, hv[i]);
     ruled = r;
     if (!r) return false;
     auto now = [&](int i) { return plug->snap.now[i].v.load(rx); };
-    for (int i = 0; i < kCount; i++) {
-      if (!remembered(i) || busy(i) ||
+    for (int i = 0; i < kNumParameters; i++) {
+      if (!IsRemembered(i) || busy(i) ||
           plug->snap.now[i].taken.load(std::memory_order_acquire) !=
               plug->mail[i].n.load(rx))
         continue;
-      const float x = i == kCLp ? toned(now(i), now(kTone)) : now(i);
+      const float x =
+          i == kChordLowPass ? toned(now(i), now(kRetiredTone)) : now(i);
       if (x != v[i]) {
         v[i] = x;
         go = true;
@@ -678,7 +696,7 @@ class MvUI : public UI {
   bool marked(int i) const {
     return plug && (plug->snap.now[i].marked.load(rx) ||
                     (i == kScale && marked(kScaleMask)) ||
-                    (i == kCLp && marked(kTone)));
+                    (i == kChordLowPass && marked(kRetiredTone)));
   }
   void mark(int i, float x, float y) {
     if (marked(i)) dot(x, y, 2.5f, kText);
@@ -687,11 +705,11 @@ class MvUI : public UI {
   // the memory goes, the settings stay as they are shown: they become the
   // host's parameters, and the plugin is told at once
   void clearMoves() {
-    for (int i = 0; i < kCount; i++)
-      if (remembered(i)) plug->post(i, v[i]);
+    for (int i = 0; i < kNumParameters; i++)
+      if (IsRemembered(i)) plug->post(i, v[i]);
     plug->forgetSong.store(true, std::memory_order_release);
-    for (int i = 0; i < kCount; i++)
-      if (remembered(i) && hv[i] != v[i]) {
+    for (int i = 0; i < kNumParameters; i++)
+      if (IsRemembered(i) && hv[i] != v[i]) {
         hv[i] = v[i];
         editParameter(i, true);
         setParameterValue(i, v[i]);
@@ -722,11 +740,12 @@ class MvUI : public UI {
     float x = std::strtof(buf.c_str(), &e);
     if (e == buf.c_str()) return;
     while (*e == ' ') e++;
-    const bool ms = i == kSlide || i == kAttack || i == kRelease ||
-                    i == kTuneMs || i == kPadIn || i == kPadOut ||
-                    i == kPadLen || (i >= kIvDelay && i < kIvDelay + kIvN);
+    const bool ms =
+        i == kSlide || i == kAttack || i == kRelease || i == kTuneSpeed ||
+        i == kPadAttack || i == kPadRelease || i == kPadLength ||
+        (i >= kAutoVoiceDelay && i < kAutoVoiceDelay + kNumAutoVoices);
     if (*e == 'k' || *e == 'K' || (ms && *e == 's')) x *= 1000;
-    if (i == kComp || i == kGate) x = -std::fabs(x);
+    if (i == kInputThreshold || i == kInputGate) x = -std::fabs(x);
     once(i, isInt(i) ? std::round(x) : x);
   }
   // ================================================================ when to
@@ -989,7 +1008,7 @@ class MvUI : public UI {
       ring({b.x - 2, b.y - 2, b.w + 4, b.h + 4}, 6, kLine);
     if (q.label[0]) {
       std::string l = q.label;
-      if (q.p == kJust && plug && plug->snap.root.load(rx) >= 0)
+      if (q.p == kJustTriads && plug && plug->snap.root.load(rx) >= 0)
         l = noteName(60 + plug->snap.root.load(rx), key(), scale_(), false) +
             (plug->snap.third.load(rx) == 4 ? "  4:5:6" : "  10:12:15");
       txt(b.x + b.w + 10, b.y + b.h / 2 + .5f, l.c_str(), 14, on ? kText : kDim,
@@ -1034,11 +1053,12 @@ class MvUI : public UI {
          off || de ? kDim : kText, r < 17 ? 2.4f : 3);
     // what the compressor and the de-esser are doing right now, on their own
     // knobs
-    if (plug && !de && !off && (i == kComp || i == kDeess)) {
-      const float g = std::clamp(i == kComp ? plug->snap.press.load(rx)
-                                            : plug->snap.ess.load(rx),
-                                 0.f, 24.f) /
-                      24;
+    if (plug && !de && !off && (i == kInputThreshold || i == kInputDeEss)) {
+      const float g =
+          std::clamp(i == kInputThreshold ? plug->snap.press.load(rx)
+                                          : plug->snap.ess.load(rx),
+                     0.f, 24.f) /
+          24;
       if (g > .01f) {
         beginPath();
         arc(cx, cy, r + 8.5f, a1 - (a1 - a0) * g, a1, CW);
@@ -1047,7 +1067,7 @@ class MvUI : public UI {
         stroke();
       }
     }
-    if (i == kCLp && plug && plug->snap.wheel.load(rx) > .004f) {
+    if (i == kChordLowPass && plug && plug->snap.wheel.load(rx) > .004f) {
       const float f = v[i] * std::exp2(plug->snap.wheel.load(rx) *
                                        std::log2(250 / v[i])),
                   w = a0 + (a1 - a0) *
@@ -1085,24 +1105,24 @@ class MvUI : public UI {
   }
   std::vector<std::string> names(int p) const {
     switch (p) {
-      case kTuneTo:
+      case kTuneTarget:
         return {"To the scale", "To held keys"};
       case kPadNotes:
         return {"Keeps its chord", "Follows the keys"};
-      case kMaxSlide:
+      case kSlideLimit:
         return {"1", "2", "Step", "5", "12", "\xE2\x88\x9E"};
-      case kWheel:
+      case kWheelOrder:
         return {"5ths", "Semitones"};
       default:
         return {"1", "2", "3"};
     }
   }
   float segW(int p, int k, float w) const {
-    if (p == kMaxSlide) {
+    if (p == kSlideLimit) {
       static const float q[6] = {.13f, .13f, .26f, .13f, .18f, .17f};
       return q[k] * w;
     }
-    if (p == kWheel) return w * (k ? .62f : .38f);
+    if (p == kWheelOrder) return w * (k ? .62f : .38f);
     return w / names(p).size();
   }
   static int segVal(int p, int k) { return p == kCopies ? k + 1 : k; }
@@ -1131,7 +1151,7 @@ class MvUI : public UI {
     if (q.label[0]) {
       const Color c = de ? fade(kDim, .55f) : kDim;
       mid(q.b.x + q.b.w / 2, q.b.y - 12, q.label, 13, c);
-      if (q.p == kMaxSlide) {
+      if (q.p == kSlideLimit) {
         static const char* t[6] = {
             "1 semitone", "2 semitones", "one step of the scale",
             "a fourth",   "an octave",   "any distance"};
@@ -1308,11 +1328,12 @@ class MvUI : public UI {
   void envPts(int w, float& a, float& s, float& e) const {
     const Box b = envB(w);
     a = b.x + 6 +
-        toU(w == 1 ? kAttack : kPadIn, v[w == 1 ? kAttack : kPadIn]) * b.w *
-            .38f;
+        toU(w == 1 ? kAttack : kPadAttack, v[w == 1 ? kAttack : kPadAttack]) *
+            b.w * .38f;
     s = b.x + b.w * .56f;
     e = s + 8 +
-        toU(w == 1 ? kRelease : kPadOut, v[w == 1 ? kRelease : kPadOut]) *
+        toU(w == 1 ? kRelease : kPadRelease,
+            v[w == 1 ? kRelease : kPadRelease]) *
             (b.w * .44f - 16);
   }
   int envHit(double x, double y) const {
@@ -1324,7 +1345,7 @@ class MvUI : public UI {
     return 0;
   }  // 1, 2: the chord's attack, release. 3, 4: the pad's
   static int envParam(int h) {
-    static const int q[5] = {-1, kAttack, kRelease, kPadIn, kPadOut};
+    static const int q[5] = {-1, kAttack, kRelease, kPadAttack, kPadRelease};
     return q[h];
   }
   void envelope(int w, const Color& c) {
@@ -1418,8 +1439,8 @@ class MvUI : public UI {
     fill();
     if (sg > 0) {
       const int jr = plug->snap.root.load(rx), jt = plug->snap.third.load(rx),
-                r = v[kTune] > .5f ? plug->snap.note.load(rx)
-                                   : (int)std::lround(sg),
+                r = v[kTuneOn] > .5f ? plug->snap.note.load(rx)
+                                     : (int)std::lround(sg),
                 ov = ((r - jr) % 12 + 12) % 12;
       const float aim = jr < 0     ? 0
                         : ov == jt ? (jt == 4 ? -13.69f : 15.64f)
@@ -1432,7 +1453,7 @@ class MvUI : public UI {
         const float a = -(float)M_PI / 2 + sp * std::clamp(x / 60, -1.f, 1.f);
         dot(WX + std::cos(a) * R, WY + std::sin(a) * R, z, q);
       };
-      if (v[kTune] > .5f) pin(c + plug->snap.fixed.load(rx), h, 6.5f);
+      if (v[kTuneOn] > .5f) pin(c + plug->snap.fixed.load(rx), h, 6.5f);
       pin(c, kYou, 4);
       char b[16];
       mid(WX, WY - 1, noteName(r, k, s), 32, h, true);
@@ -1454,8 +1475,8 @@ class MvUI : public UI {
     if (mode() == 0)
       return v[kWidth] * .01f *
              std::sqrt(std::clamp((k - 45) / 36.f, 0.f, 1.f));
-    return std::clamp(v[kPanMin] * .01f + v[kPanSlope] * .01f / 12 *
-                                              std::max(k - v[kPanStart], 0.f),
+    return std::clamp(v[kPanFloor] * .01f + v[kPanSlope] * .01f / 12 *
+                                                std::max(k - v[kPanStart], 0.f),
                       0.f, 1.f);
   }
   // the outline from the floor up, as (pan, pitch) points
@@ -1465,7 +1486,7 @@ class MvUI : public UI {
       p[n] = a;
       k[n++] = b;
     };
-    const float s = v[kPanSlope] * .01f / 12, f = v[kPanMin] * .01f,
+    const float s = v[kPanSlope] * .01f / 12, f = v[kPanFloor] * .01f,
                 b = v[kPanStart], w = v[kWidth] * .01f;
     if (mode() == 0) {
       add(0, lo);
@@ -1488,7 +1509,7 @@ class MvUI : public UI {
   void gripAt(int g, float& k, float& p) const {
     if (g == 1) {
       k = v[kPanStart];
-      p = v[kPanMin] * .01f;
+      p = v[kPanFloor] * .01f;
     } else if (mode() == 0) {
       k = 81;
       p = v[kWidth] * .01f;
@@ -1498,8 +1519,9 @@ class MvUI : public UI {
       if (p >= .999f) {
         const float s = v[kPanSlope] * .01f / 12;
         if (s > 1e-5f)
-          k = std::max(v[kPanStart] + 3,
-                       std::min(k, v[kPanStart] + (1 - v[kPanMin] * .01f) / s));
+          k = std::max(
+              v[kPanStart] + 3,
+              std::min(k, v[kPanStart] + (1 - v[kPanFloor] * .01f) / s));
       }
     }
   }
@@ -1515,7 +1537,7 @@ class MvUI : public UI {
   }
   int gemHit(double x, double y) const {
     if (plug)
-      for (int i = 0; i < 3 * kIvN; i++) {
+      for (int i = 0; i < 3 * kNumAutoVoices; i++) {
         const auto& q = plug->snap.v[96 + i];
         if (q.state.load(rx) && q.level.load(rx) > .05f) {
           const float dx = (float)x - cx0 - half * q.pan.load(rx),
@@ -1527,10 +1549,10 @@ class MvUI : public UI {
   }  // which diamond: voice i's copy c is i+6c
   void gemTo(double x, double y) {
     const float sg = plug->snap.sung.load(rx);
-    if (v[kIvSpread] > .5f)
-      set(ivp(gem, 2),
+    if (v[kAutoPanRange] > .5f)
+      set(AutoVoiceParameter(gem, 2),
           std::round(100 * std::clamp(((float)(x - cx0) / half + gemPan) /
-                                          (v[kIvSpread] * .01f),
+                                          (v[kAutoPanRange] * .01f),
                                       -1.f, 1.f)));
     if (sg <= 0) return;
     const float d = pitchAt(y) - sg;
@@ -1538,8 +1560,9 @@ class MvUI : public UI {
     for (int s = -24; s <= 24; s++)
       if (std::fabs(s - d) < std::fabs(best - d) && semisAt(stepOf(s)) == s)
         best = s;
-    if (std::fabs(best - d) < std::fabs(v[ivp(gem, 1)] - d) - .6f)
-      set(ivp(gem, 1), (float)best);
+    if (std::fabs(best - d) <
+        std::fabs(v[AutoVoiceParameter(gem, 1)] - d) - .6f)
+      set(AutoVoiceParameter(gem, 1), (float)best);
   }
   void stage() {
     const Box s = stageB;
@@ -1694,7 +1717,7 @@ class MvUI : public UI {
             closePath();
             const int me = (int)(&q - plug->snap.v) - 96,
                       on = gem >= 0 ? gem : gemHit(lastX, lastY);
-            if (on >= 0 && me % kIvN == on % kIvN) {
+            if (on >= 0 && me % kNumAutoVoices == on % kNumAutoVoices) {
               strokeColor(kText);
               strokeWidth(5);
               stroke();
@@ -1771,7 +1794,7 @@ class MvUI : public UI {
       const float sg = plug->snap.sung.load(rx);
       if (sg > lo && sg < hi) {
         const float o =
-            sg + (v[kTune] > .5f ? plug->snap.fixed.load(rx) * .01f : 0);
+            sg + (v[kTuneOn] > .5f ? plug->snap.fixed.load(rx) * .01f : 0);
         dot(cx, Y(o), 5, kPanel);
         beginPath();
         circle(cx, Y(o), 5);
@@ -1839,7 +1862,7 @@ class MvUI : public UI {
         on ? kDark : kText, true);
     if (t[0]) mid(b.x + b.w / 2, b.y + 37, t, 14, on ? kDark : kDim);
     const Box a = againB();
-    const bool dn = drag == kPadAgain;
+    const bool dn = drag == kCatchAgain;
     rr(a, 5, dn ? kHeld : on && hotRow == -4 ? kEdge : kDark);
     mid(a.x + a.w / 2, a.y + a.h / 2 + .5f, "Catch again", 14,
         dn   ? kDark
@@ -1861,7 +1884,7 @@ class MvUI : public UI {
   // commands
   void keyboard() {
     panel(keysP, PIANO, "Keyboard", kKeys);
-    const int bs = (int)std::lround(v[kKeyBase]);
+    const int bs = (int)std::lround(v[kCatchKey]);
     const bool ck = v[kControlKeys] > .5f,
                ln = plug && plug->snap.learning.load(rx);
     const int hd = plug ? plug->snap.heard.load(rx) : -1;
@@ -1926,11 +1949,11 @@ class MvUI : public UI {
   // ================================================================ the
   // harmonizer: a list
   void list() {
-    const bool on = v[kHarmOn] > .5f;
+    const bool on = v[kAutoOn] > .5f;
     panel(harmB, HARM, "Auto", kHarm, on ? 1.f : 0.f);
-    int r[kIvN];
+    int r[kNumAutoVoices];
     const int n = rows(r);
-    if (n < kIvN) {
+    if (n < kNumAutoVoices) {
       const Box p = plusB();
       rr(p, 5, hotRow == -7 ? kLine : kDark);
       const float x = p.x + p.w / 2, y = p.y + p.h / 2;
@@ -1970,8 +1993,8 @@ class MvUI : public UI {
       const Box a = partB(k, 1), p = partB(k, 2), l = partB(k, 3),
                 d = partB(k, 4), m = partB(k, 5);
       auto H = [&](int q) { return hotRow == k && hotPart == q; };
-      const bool lit = v[kIvAct + i] > .5f;
-      const int s = heard(i), cp = (int)std::lround(v[kIvCopies + i]);
+      const bool lit = v[kAutoVoiceActive + i] > .5f;
+      const int s = heard(i), cp = (int)std::lround(v[kAutoVoiceCopies + i]);
       const Color hc = on && lit ? kHarm : kLine;
       const float al = on && lit ? 1 : .45f;
       // its lamp
@@ -2019,7 +2042,7 @@ class MvUI : public UI {
       const float y = p.y + p.h / 2;
       for (int q = 2; q <= 3; q++) {
         const Box b = q == 2 ? p : l;
-        const int id = ivp(i, q);
+        const int id = AutoVoiceParameter(i, q);
         const bool lt = H(q) || drag == id;
         if (edit == id) {
           typing(b);
@@ -2059,9 +2082,9 @@ class MvUI : public UI {
       line(x + 4, y - 4, x - 4, y + 4, c, 1.8f);
       for (int q = 1; q <= 3; q++) {
         const Box b = partB(k, q);
-        mark(ivp(i, q), b.x + b.w - 1, b.y + 1);
+        mark(AutoVoiceParameter(i, q), b.x + b.w - 1, b.y + 1);
       }
-      if (marked(kIvAct + i) || marked(ivp(i, 0)))
+      if (marked(kAutoVoiceActive + i) || marked(AutoVoiceParameter(i, 0)))
         dot(m.x + 15, m.y + 5, 2.5f, kText);
     }
   }
@@ -2095,16 +2118,19 @@ class MvUI : public UI {
     return best;
   }
   int heard(int voice) const {
-    return semisAt(stepOf((int)std::lround(v[ivp(voice, 1)])));
+    return semisAt(stepOf((int)std::lround(v[AutoVoiceParameter(voice, 1)])));
   }
   std::string nameOf(int semis) const { return intervalName(semis, seven()); }
   int kind() const { return mask(); }
   float reelTarget() const {
-    return pop < 0 ? 0 : (float)stepOf((int)std::lround(v[ivp(pop, 1)]));
+    return pop < 0
+               ? 0
+               : (float)stepOf((int)std::lround(v[AutoVoiceParameter(pop, 1)]));
   }
   void reelTo(int step) {
     step = std::clamp(step, -reach(), reach());
-    if (step != (int)reelTarget()) set(ivp(pop, 1), (float)semisAt(step));
+    if (step != (int)reelTarget())
+      set(AutoVoiceParameter(pop, 1), (float)semisAt(step));
   }
   bool free() const {
     return !held && drag < 0 && gem < 0 && !grip && !env && !wheelDrag &&
@@ -2120,10 +2146,10 @@ class MvUI : public UI {
   }  // wait: stay until the mouse has been here once
   void shut() {
     if (pop < 0) return;
-    if (edit == kIvDelay + pop) edit = -1;
+    if (edit == kAutoVoiceDelay + pop) edit = -1;
     if (reeling) {
       reeling = false;
-      editParameter(ivp(pop, 1), false);
+      editParameter(AutoVoiceParameter(pop, 1), false);
     }
     pop = -1;
     restOn = -1;
@@ -2131,7 +2157,7 @@ class MvUI : public UI {
   }
   int chipAt(double x, double y) const {
     if (pop >= 0 && popB().has(x, y)) return -1;
-    int r[kIvN];
+    int r[kNumAutoVoices];
     const int n = rows(r);
     for (int k = 0; k < n; k++)
       if (partB(k, 1).has(x, y)) return r[k];
@@ -2140,7 +2166,7 @@ class MvUI : public UI {
   // opens after 150 ms of rest on an interval, closes 300 ms after the mouse
   // has left both row and pop-up, and does neither during a drag
   void hover(Clock::time_point now) {
-    if (pop >= 0 && v[ivp(pop, 0)] < .5f) shut();
+    if (pop >= 0 && v[AutoVoiceParameter(pop, 0)] < .5f) shut();
     if (!free()) return;
     const int c = chipAt(lastX, lastY);
     if (c != mute) mute = -1;
@@ -2240,7 +2266,7 @@ class MvUI : public UI {
     rr(q, 5, kDark);
     for (int k = 0; k < 3; k++) {
       const Box c{q.x + k * q.w / 3 + 2, q.y + 2, q.w / 3 - 4, q.h - 4};
-      const bool on = (int)std::lround(v[kIvCopies + pop]) == k + 1;
+      const bool on = (int)std::lround(v[kAutoVoiceCopies + pop]) == k + 1;
       if (on)
         rr(c, 4, kHarm);
       else if (c.has(lastX, lastY))
@@ -2248,7 +2274,7 @@ class MvUI : public UI {
       mid(c.x + c.w / 2, c.y + c.h / 2 + .5f, std::to_string(k + 1), 14,
           on ? kDark : kDim, on);
     }
-    const int id = kIvDelay + pop;
+    const int id = kAutoVoiceDelay + pop;
     txt(d.x + 1, t.y + t.h / 2, "Delay", 13, kDim, ALIGN_LEFT | ALIGN_MIDDLE);
     if (edit == id)
       typing(t);
@@ -2261,12 +2287,13 @@ class MvUI : public UI {
                 u = toU(id, v[id]);
     rr({x0, y - 2, W, 4}, 2, kDark);
     rr({x0, y - 2, std::max(W * u, 1.f), 4}, 2, kHarm);
-    mark(kIvCopies + pop, q.x + q.w + 2, q.y - 3);
+    mark(kAutoVoiceCopies + pop, q.x + q.w + 2, q.y - 3);
     mark(id, d.x + d.w + 2, t.y - 1);
     dot(x0 + W * u, y, drag == id || d.has(lastX, lastY) ? 7 : 6, kText);
-    if (v[id] > .5f && v[kIvLate] < 99.5f) {
+    if (v[id] > .5f && v[kAutoDelayRange] < 99.5f) {
       char c[32];
-      std::snprintf(c, 32, "Sounds at %.0f ms", v[id] * v[kIvLate] * .01f);
+      std::snprintf(c, 32, "Sounds at %.0f ms",
+                    v[id] * v[kAutoDelayRange] * .01f);
       txt(d.x + 1, d.y + d.h + 12, c, 12, kDim, ALIGN_LEFT | ALIGN_MIDDLE);
     }
   }
@@ -2312,11 +2339,12 @@ class MvUI : public UI {
   }
   Voicing::Voices listed() const {
     Voicing::Voices l;
-    int r[kIvN];
+    int r[kNumAutoVoices];
     const int n = rows(r);
     for (int k = 0; k < n; k++)
-      l.push_back({seven() ? heard(r[k]) : (int)std::lround(v[ivp(r[k], 1)]),
-                   v[ivp(r[k], 2)]});
+      l.push_back({seven() ? heard(r[k])
+                           : (int)std::lround(v[AutoVoiceParameter(r[k], 1)]),
+                   v[AutoVoiceParameter(r[k], 2)]});
     return l;
   }
   const Voicing* current() const {
@@ -2329,15 +2357,15 @@ class MvUI : public UI {
   }
   void use(const Voicing& w) {
     if (pop >= 0) shut();
-    for (int k = 0; k < kIvN; k++) {
+    for (int k = 0; k < kNumAutoVoices; k++) {
       if (k < w.n) {
-        once(ivp(k, 1), (float)w.v[k].interval);
-        once(ivp(k, 2), (float)w.v[k].pan);
-        once(kIvAct + k, 1);
+        once(AutoVoiceParameter(k, 1), (float)w.v[k].interval);
+        once(AutoVoiceParameter(k, 2), (float)w.v[k].pan);
+        once(kAutoVoiceActive + k, 1);
       }
-      once(ivp(k, 0), k < w.n ? 1.f : 0.f);
+      once(AutoVoiceParameter(k, 0), k < w.n ? 1.f : 0.f);
     }
-    if (v[kHarmOn] < .5f) once(kHarmOn, 1);
+    if (v[kAutoOn] < .5f) once(kAutoOn, 1);
   }
   void readMine() {
     bool ok;
@@ -2495,7 +2523,7 @@ class MvUI : public UI {
       : UI(DISTRHO_UI_DEFAULT_WIDTH, DISTRHO_UI_DEFAULT_HEIGHT),
         plug(static_cast<MvPlugin*>(
             static_cast<Plugin*>(getPluginInstancePointer()))) {
-    for (int i = 0; i < kCount; i++) v[i] = hv[i] = defs[i].def;
+    for (int i = 0; i < kNumParameters; i++) v[i] = hv[i] = kParameters[i].def;
     layout();
     readMine();
     wheelA = wheelTarget();
@@ -2523,18 +2551,19 @@ class MvUI : public UI {
 
  protected:
   void parameterChanged(uint32_t i, float x) override {
-    if (i < kCount) hv[i] = x;
-    if (i < kCount && (int)i != drag && !(remembered(i) && rules())) {
+    if (i < kNumParameters) hv[i] = x;
+    if (i < kNumParameters && (int)i != drag && !(IsRemembered(i) && rules())) {
       v[i] = x;
-      if (i == kCLp || i == kTone) v[kCLp] = toned(v[kCLp], v[kTone]);
+      if (i == kChordLowPass || i == kRetiredTone)
+        v[kChordLowPass] = toned(v[kChordLowPass], v[kRetiredTone]);
       if (i == kPanMode) layout();
-      if (i == kWheel) wheelA = wheelTarget();
+      if (i == kWheelOrder) wheelA = wheelTarget();
       repaint();
     }
   }
   void programLoaded(uint32_t p) override {
-    if (p < kNumPrograms) {
-      for (int i = 0; i < kCount; i++) v[i] = hv[i] = progValue(p, i);
+    if (p < kNumPresets) {
+      for (int i = 0; i < kNumParameters; i++) v[i] = hv[i] = PresetValue(p, i);
       layout();
       repaint();
     }
@@ -2607,7 +2636,7 @@ class MvUI : public UI {
     if (plug) {
       const int l = plug->snap.learnt.exchange(-1, rx);
       if (l >= 0) {
-        once(kKeyBase, (float)l);
+        once(kCatchKey, (float)l);
         if (v[kControlKeys] < .5f) once(kControlKeys, 1);
       }
       const Snapshot& n = plug->snap;
@@ -2681,7 +2710,7 @@ class MvUI : public UI {
       mx(n.recording.load(rx));
       mx(sure(asked) * 2 + sure(askedAll));
       mx(moves());
-      for (int i = 0; i < kCount; i++)
+      for (int i = 0; i < kNumParameters; i++)
         if (marked(i)) mx(i);
       mx(n.root.load(rx) * 8 + n.third.load(rx));
       if (h != seen) {
@@ -2708,9 +2737,9 @@ class MvUI : public UI {
     if (split() && emptyB().has(x, y)) return -5;
     if ((keyB(0).has(x, y) && !keyB(1).has(x, y)) || learnB().has(x, y))
       return -6;
-    int r[kIvN];
+    int r[kNumAutoVoices];
     const int n = rows(r);
-    if (n < kIvN && plusB().has(x, y)) return -7;
+    if (n < kNumAutoVoices && plusB().has(x, y)) return -7;
     if (voicB().has(x, y)) return -10;
     if (tabB().has(x, y)) return -8;
     if (moves() && movesB().has(x, y)) return -11;
@@ -2759,7 +2788,7 @@ class MvUI : public UI {
   }
   bool begin(int p, double y, uint32_t time) {
     if (time - lastClick < 350 && lastHit == p) {
-      once(p, defs[p].def);
+      once(p, kParameters[p].def);
       lastHit = -1;
       return true;
     }
@@ -2795,7 +2824,7 @@ class MvUI : public UI {
   void gripEdit(bool on) {
     if (grip == 1) {
       editParameter(kPanStart, on);
-      editParameter(kPanMin, on);
+      editParameter(kPanFloor, on);
     } else
       editParameter(mode() ? kPanSlope : kWidth, on);
   }
@@ -2807,16 +2836,16 @@ class MvUI : public UI {
       reelFrom = reel;
       reelY = y;
       moved = 0;
-      editParameter(ivp(pop, 1), true);
+      editParameter(AutoVoiceParameter(pop, 1), true);
     } else if (copiesB().has(x, y))
-      once(kIvCopies + pop,
+      once(kAutoVoiceCopies + pop,
            (float)(1 + std::clamp((int)((x - copiesB().x) / (copiesB().w / 3)),
                                   0, 2)));
     else if (lateValB().has(x, y))
-      open(kIvDelay + pop);
+      open(kAutoVoiceDelay + pop);
     else if (lateB().has(x, y)) {
       const Box d = lateB();
-      slider(kIvDelay + pop, {d.x + 6, d.y, d.w - 12, d.h}, x, y, time);
+      slider(kAutoVoiceDelay + pop, {d.x + 6, d.y, d.w - 12, d.h}, x, y, time);
     }
     repaint();
   }
@@ -2860,22 +2889,23 @@ class MvUI : public UI {
       const int i = hitItem(x, y);
       if (i < 0) {
         if (const int d = gemHit(x, y); d >= 0) {
-          const int g = d % kIvN;
+          const int g = d % kNumAutoVoices;
           gem = g;
-          gemPan = v[ivp(g, 2)] * .01f * v[kIvSpread] * .01f -
-                   (float)(x - cx0) / half;
-          editParameter(ivp(g, 1), true);
-          editParameter(ivp(g, 2), true);
+          gemPan =
+              v[AutoVoiceParameter(g, 2)] * .01f * v[kAutoPanRange] * .01f -
+              (float)(x - cx0) / half;
+          editParameter(AutoVoiceParameter(g, 1), true);
+          editParameter(AutoVoiceParameter(g, 2), true);
           return true;
         }
         if (const int g = gripHit(x, y)) {
           if (e.time - lastClick < 350 && lastHit == -100 - g) {
             if (g == 1) {
-              once(kPanStart, defs[kPanStart].def);
-              once(kPanMin, 0);
+              once(kPanStart, kParameters[kPanStart].def);
+              once(kPanFloor, 0);
             } else
               once(mode() ? kPanSlope : kWidth,
-                   defs[mode() ? kPanSlope : kWidth].def);
+                   kParameters[mode() ? kPanSlope : kWidth].def);
             lastHit = -1;
             return true;
           }
@@ -2896,7 +2926,7 @@ class MvUI : public UI {
             return true;
           case SEG:
             once(q.p, (float)segVal(q.p, segAt(q, x)));
-            if (q.p == kWheel) {
+            if (q.p == kWheelOrder) {
               wheelA = wheelTarget();
               repaint();
             }
@@ -2972,9 +3002,9 @@ class MvUI : public UI {
       if (a == -4) {
         if (!engaged()) return true;
         if (plug) plug->uiCommand.store(4, std::memory_order_release);
-        drag = kPadAgain;
-        editParameter(kPadAgain, true);
-        set(kPadAgain, 1);
+        drag = kCatchAgain;
+        editParameter(kCatchAgain, true);
+        set(kCatchAgain, 1);
         return true;
       }  // momentary: down while pressed
       if (a == -5) {
@@ -3012,22 +3042,22 @@ class MvUI : public UI {
         return true;
       }
       if (a == -7) {
-        for (int k = 0; k < kIvN; k++)
-          if (v[ivp(k, 0)] < .5f) {
+        for (int k = 0; k < kNumAutoVoices; k++)
+          if (v[AutoVoiceParameter(k, 0)] < .5f) {
             static const float pn[6] = {-40, 40, -70, 70, -20, 20};
-            const int d = (int)defs[ivp(k, 1)].def;
-            once(ivp(k, 1),
+            const int d = (int)kParameters[AutoVoiceParameter(k, 1)].def;
+            once(AutoVoiceParameter(k, 1),
                  (float)semisAt(
                      stepOf((d < 0 ? -1 : 1) *
                             semisOf(genOf(d))))); /* major or perfect: what a
                                                      6th becomes in Chromatic */
-            once(ivp(k, 2), pn[k]);
-            once(ivp(k, 3), 0);
-            once(kIvAct + k, 1);
-            once(kIvDelay + k, 0);
-            once(kIvCopies + k, 1);
-            once(ivp(k, 0), 1);
-            if (v[kHarmOn] < .5f) once(kHarmOn, 1);
+            once(AutoVoiceParameter(k, 2), pn[k]);
+            once(AutoVoiceParameter(k, 3), 0);
+            once(kAutoVoiceActive + k, 1);
+            once(kAutoVoiceDelay + k, 0);
+            once(kAutoVoiceCopies + k, 1);
+            once(AutoVoiceParameter(k, 0), 1);
+            if (v[kAutoOn] < .5f) once(kAutoOn, 1);
             show(k, true);
             break;
           }
@@ -3046,7 +3076,7 @@ class MvUI : public UI {
       if (a == -9) {
         const int p = envParam(part);
         if (e.time - lastClick < 350 && lastHit == p) {
-          once(p, defs[p].def);
+          once(p, kParameters[p].def);
           lastHit = -1;
           return true;
         }
@@ -3059,20 +3089,21 @@ class MvUI : public UI {
         return true;
       }
       if (a >= 0) {
-        int r[kIvN];
+        int r[kNumAutoVoices];
         rows(r);
         if (part == 1) {
           mute = -1;
           if (pop != r[a]) show(r[a], false);
           getWindow().focus();
         } else if (part == 5)
-          once(kIvAct + r[a], v[kIvAct + r[a]] > .5f ? 0 : 1);
+          once(kAutoVoiceActive + r[a],
+               v[kAutoVoiceActive + r[a]] > .5f ? 0 : 1);
         else if (part == 4)
-          once(ivp(r[a], 0), 0);
+          once(AutoVoiceParameter(r[a], 0), 0);
         else {
           const Box b = partB(a, part);
-          return slider(ivp(r[a], part), {b.x + 7, b.y, b.w - 14, b.h}, x, y,
-                        e.time);
+          return slider(AutoVoiceParameter(r[a], part),
+                        {b.x + 7, b.y, b.w - 14, b.h}, x, y, e.time);
         }
         return true;
       }
@@ -3086,13 +3117,13 @@ class MvUI : public UI {
             std::asin(std::clamp((float)(reelB().y + reelB().h / 2 - y) / RAD,
                                  -1.f, 1.f)) /
                 TURN));
-      editParameter(ivp(pop, 1), false);
+      editParameter(AutoVoiceParameter(pop, 1), false);
       repaint();
       return true;
     }  // a click turns to the interval clicked
     if (gem >= 0) {
-      editParameter(ivp(gem, 1), false);
-      editParameter(ivp(gem, 2), false);
+      editParameter(AutoVoiceParameter(gem, 1), false);
+      editParameter(AutoVoiceParameter(gem, 2), false);
       gem = -1;
       return true;
     }
@@ -3124,7 +3155,7 @@ class MvUI : public UI {
     }  // a click brings a key to the top; in a custom scale it adds or removes
     // a note
     if (drag >= 0) {
-      if (drag == kPadAgain) set(drag, 0);
+      if (drag == kCatchAgain) set(drag, 0);
       const int p = drag;
       editParameter(p, false);
       drag = -1;
@@ -3138,7 +3169,7 @@ class MvUI : public UI {
   }  // a click that did not drag: type
   bool onMotion(const MotionEvent& e) override {
     const double x = e.pos.getX() / sc(), y = e.pos.getY() / sc();
-    if (drag == kPadAgain) return true;
+    if (drag == kCatchAgain) return true;
     if (reeling) {
       moved = std::max(moved, (float)std::fabs(y - reelY));
       reel = std::clamp(reelFrom + (float)(y - reelY) / 28, -(float)reach(),
@@ -3169,11 +3200,11 @@ class MvUI : public UI {
                   q = pitchAt(y);
       if (grip == 1) {
         set(kPanStart, std::round(q));
-        set(kPanMin, p < .015f ? 0 : std::round(100 * p));
+        set(kPanFloor, p < .015f ? 0 : std::round(100 * p));
       } else if (mode() == 0)
         set(kWidth, std::round(100 * p));
       else if (q > v[kPanStart] + 2)
-        set(kPanSlope, std::round(100 * std::max(0.f, p - v[kPanMin] * .01f) *
+        set(kPanSlope, std::round(100 * std::max(0.f, p - v[kPanFloor] * .01f) *
                                   12 / (q - v[kPanStart])));
       lastX = x;
       lastY = y;
@@ -3246,14 +3277,15 @@ class MvUI : public UI {
       popWait = false;
       if (reelB().has(x, y)) {
         if (!reeling) {
-          editParameter(ivp(pop, 1), true);
+          editParameter(AutoVoiceParameter(pop, 1), true);
           reelTo((int)std::lround(reelTarget()) + (int)s);
-          editParameter(ivp(pop, 1), false);
+          editParameter(AutoVoiceParameter(pop, 1), false);
         }
       } else if (copiesB().has(x, y))
-        once(kIvCopies + pop, v[kIvCopies + pop] + s);
+        once(kAutoVoiceCopies + pop, v[kAutoVoiceCopies + pop] + s);
       else if (drag < 0 && (lateB().has(x, y) || lateValB().has(x, y)))
-        once(kIvDelay + pop, std::round(v[kIvDelay + pop] + 5 * s));
+        once(kAutoVoiceDelay + pop,
+             std::round(v[kAutoVoiceDelay + pop] + 5 * s));
       repaint();
       return true;
     }
@@ -3273,19 +3305,20 @@ class MvUI : public UI {
         return true;
       }
       if (a == -9) p = envParam(part);
-      int r[kIvN];
+      int r[kNumAutoVoices];
       rows(r);
-      if (a >= 0 && part >= 1 && part <= 3) p = ivp(r[a], part);
+      if (a >= 0 && part >= 1 && part <= 3) p = AutoVoiceParameter(r[a], part);
     }
     if (p < 0 || locked(p)) return false;
-    if (p >= kIv && p < kIv + 24 && (p - kIv) % 4 == 1) {
+    if (p >= kAutoVoices && p < kAutoVoices + 24 &&
+        (p - kAutoVoices) % 4 == 1) {
       once(p, (float)semisAt(std::clamp(stepOf((int)std::lround(v[p])) + (int)s,
                                         -reach(), reach())));
       return true;
     }
     if (isInt(p)) {
       once(p, (p == kTranspose ? (float)offset() : v[p]) + s);
-      if (p == kWheel) {
+      if (p == kWheelOrder) {
         wheelA = wheelTarget();
         repaint();
       }
@@ -3383,7 +3416,7 @@ class MvUI : public UI {
              1);
       }
     }
-    panel(micB, MIC, "Microphone", kYou, v[kFxOn] > .5f ? 1.f : .6f);
+    panel(micB, MIC, "Microphone", kYou, v[kInputEffectsOn] > .5f ? 1.f : .6f);
     {
       const float m = level(0), x = LX + 142, w = 172;
       rr({x, 48, w, 10}, 5, kDark);
@@ -3394,7 +3427,7 @@ class MvUI : public UI {
         fill();
       }
     }
-    panel(tuneB, FORK, "Tune", hueOf(lightA, .80f, .13f), v[kTune] > .5f);
+    panel(tuneB, FORK, "Tune", hueOf(lightA, .80f, .13f), v[kTuneOn] > .5f);
     wheel();
     keyboard();
     panel(chordB, CHORD, "MIDI", kLive);
@@ -3421,7 +3454,7 @@ class MvUI : public UI {
     {
       int t = -1;
       for (int k = 0; k < 4; k++)
-        if (isHot(kRoomYou + k)) t = kRoomYou + k;
+        if (isHot(kSingerRoom + k)) t = kSingerRoom + k;
       mid(RX + RW - 28, 625, t < 0 ? "Room" : show(t), 13, t < 0 ? kDim : kText,
           t >= 0);
       txt(RX + 20, 760, "Room", 15, mix(kDim, kText, .5f),

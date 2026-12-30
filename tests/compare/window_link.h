@@ -26,7 +26,7 @@ class WindowLink {
 
   // What the window does besides telling the host.
   void Turn(int parameter, float value) {
-    if (DISTRHO_NAMESPACE::remembered(parameter)) {
+    if (DISTRHO_NAMESPACE::IsRemembered(parameter)) {
       plugin_->post(parameter, value);
     }
   }

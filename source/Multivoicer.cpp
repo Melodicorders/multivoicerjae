@@ -13,7 +13,7 @@ START_NAMESPACE_DISTRHO
 class Multivoicer : public MvPlugin {
   std::unique_ptr<multivoicer::Engine> h;
   multivoicer::EngineSettings settings;
-  std::atomic<float> v[kCount];
+  std::atomic<float> v[kNumParameters];
   std::atomic<bool> dirty{true};
   bool pedal = false, pedalOwns = false, button = false, again = false,
        fresh = false;
@@ -56,48 +56,49 @@ class Multivoicer : public MvPlugin {
     return v[i].load(std::memory_order_relaxed);
   }  // the parameter, as the host knows it
   float g(int i) const {
-    return rules && remembered(i) ? is[i] : par(i);
+    return rules && IsRemembered(i) ? is[i] : par(i);
   }  // the setting, as it is heard
   // Parameters may arrive on any thread, so setters only store; the audio
   // thread applies them here at the start of a block.
   void apply(bool commands = true) {
     multivoicer::EngineSettings& p = settings;
-    p.singer.gain = db(g(kLead));
-    p.chord.gain = 0.9f * db(g(kVoices));
+    p.singer.gain = db(g(kSingerLevel));
+    p.chord.gain = 0.9f * db(g(kChordLevel));
     p.chord.slide_ms = g(kSlide);
     p.chord.attack_ms = g(kAttack);
     p.chord.release_ms = g(kRelease);
-    p.chord.max_slide = (int)(g(kMaxSlide) + .5f);
+    p.chord.max_slide = (int)(g(kSlideLimit) + .5f);
     p.chord.wheel = wheel;
     p.chord.pan = {static_cast<multivoicer::PanMode>((int)(g(kPanMode) + .5f)),
-                   g(kWidth) * .01f, g(kPanStart), g(kPanMin) * .01f,
+                   g(kWidth) * .01f, g(kPanStart), g(kPanFloor) * .01f,
                    g(kPanSlope) * .01f / 12};
     p.chord.copies = (int)(g(kCopies) + .5f);
-    p.chord.vibrato = g(kFollow) * .01f;
+    p.chord.vibrato = g(kVibrato) * .01f;
     p.chord.drift_cents = g(kDrift);
     p.chord.formant_semitones = g(kFormant);
-    p.singer.is_corrected = g(kTune) > .5f;
-    p.singer.speed_ms = g(kTuneMs);
+    p.singer.is_corrected = g(kTuneOn) > .5f;
+    p.singer.speed_ms = g(kTuneSpeed);
     p.singer.amount = g(kTuneAmount) * .01f;
-    p.singer.vibrato = g(kTuneVib) * .01f;
+    p.singer.vibrato = g(kTuneVibrato) * .01f;
     p.singer.hold = g(kTuneHold) * .01f;
-    p.singer.follows_keys = g(kTuneTo) > .5f;
+    p.singer.follows_keys = g(kTuneTarget) > .5f;
     p.autos.is_diatonic = g(kScale) > .5f;
     // the microphone's strip, then the three on the way out
     multivoicer::EffectsSettings& f = p.microphone_effects;
-    f.enabled = g(kFxOn) > .5f;
-    f.gate_db = g(kGate);
-    f.high_pass_hz = g(kHp);
-    f.de_ess_percent = g(kDeess);
-    f.threshold_db = g(kComp);
-    f.ratio = g(kRatio);
-    f.drive_percent = g(kDrive);
-    f.low_boost_hz = g(kLowHz);
-    f.low_boost_db = g(kLow);
-    f.high_boost_hz = g(kHighHz);
-    f.high_boost_db = g(kHigh);
-    f.low_pass_hz = g(kLp);
-    f.drive_model = static_cast<multivoicer::DriveModel>(pick(kModel, 2));
+    f.enabled = g(kInputEffectsOn) > .5f;
+    f.gate_db = g(kInputGate);
+    f.high_pass_hz = g(kInputHighPass);
+    f.de_ess_percent = g(kInputDeEss);
+    f.threshold_db = g(kInputThreshold);
+    f.ratio = g(kInputRatio);
+    f.drive_percent = g(kInputDrive);
+    f.low_boost_hz = g(kInputLowBoostHz);
+    f.low_boost_db = g(kInputLowBoost);
+    f.high_boost_hz = g(kInputHighBoostHz);
+    f.high_boost_db = g(kInputHighBoost);
+    f.low_pass_hz = g(kInputLowPass);
+    f.drive_model =
+        static_cast<multivoicer::DriveModel>(pick(kInputDriveModel, 2));
     auto strip = [&](multivoicer::EffectsSettings& q, int at, int model) {
       q.enabled = g(at) > .5f;
       q.high_pass_hz = g(at + 1);
@@ -109,40 +110,40 @@ class Multivoicer : public MvPlugin {
       q.low_pass_hz = g(at + 7);
       q.drive_model = static_cast<multivoicer::DriveModel>(pick(model, 2));
     };
-    strip(p.chord.effects, kCFxOn, kCModel);
-    strip(p.autos.effects, kHFxOn, kHModel);
-    strip(p.pad.effects, kPFxOn, kPModel);
-    if (g(kTone) < 99.5f)
+    strip(p.chord.effects, kChordEffectsOn, kChordDriveModel);
+    strip(p.autos.effects, kAutoEffectsOn, kAutoDriveModel);
+    strip(p.pad.effects, kPadEffectsOn, kPadDriveModel);
+    if (g(kRetiredTone) < 99.5f)
       p.chord.effects.low_pass_hz = std::min(
           p.chord.effects.low_pass_hz,
           std::max(
               300.f,
               250 *
                   std::pow(72.f,
-                           g(kTone) *
+                           g(kRetiredTone) *
                                .01f)));  // Tone, from a project made with 0.0.1
-    p.autos.is_on = g(kHarmOn) > .5f;
-    p.autos.gain = 0.9f * db(g(kHarmLevel));
-    p.autos.formant_semitones = g(kHarmFormant);
-    for (int i = 0; i < kIvN; i++)
-      p.autos.voices[i] = {g(ivp(i, 0)) > .5f,
-                           g(kIvAct + i) > .5f,
-                           (int)std::lround(g(ivp(i, 1))),
-                           g(ivp(i, 2)) * .01f,
-                           db(g(ivp(i, 3))),
-                           g(kIvDelay + i),
-                           pick(kIvCopies + i, 3)};
-    p.autos.pan_range = g(kIvSpread) * .01f;
-    p.autos.delay_range = g(kIvLate) * .01f;
-    p.autos.is_quantized = g(kQuantize) > .5f;
-    p.reference_hz = g(kRefHz);
-    p.chord.effects.chorus = g(kCChorus) * .01f;
-    p.autos.effects.chorus = g(kHChorus) * .01f;
-    p.pad.effects.chorus = g(kPChorus) * .01f;
-    p.singer.room_send = g(kRoomYou) * .01f;
-    p.chord.room_send = g(kRoomYou + 1) * .01f;
-    p.autos.room_send = g(kRoomYou + 2) * .01f;
-    p.pad.room_send = g(kRoomYou + 3) * .01f;
+    p.autos.is_on = g(kAutoOn) > .5f;
+    p.autos.gain = 0.9f * db(g(kAutoLevel));
+    p.autos.formant_semitones = g(kAutoFormant);
+    for (int i = 0; i < kNumAutoVoices; i++)
+      p.autos.voices[i] = {g(AutoVoiceParameter(i, 0)) > .5f,
+                           g(kAutoVoiceActive + i) > .5f,
+                           (int)std::lround(g(AutoVoiceParameter(i, 1))),
+                           g(AutoVoiceParameter(i, 2)) * .01f,
+                           db(g(AutoVoiceParameter(i, 3))),
+                           g(kAutoVoiceDelay + i),
+                           pick(kAutoVoiceCopies + i, 3)};
+    p.autos.pan_range = g(kAutoPanRange) * .01f;
+    p.autos.delay_range = g(kAutoDelayRange) * .01f;
+    p.autos.is_quantized = g(kAutoQuantize) > .5f;
+    p.reference_hz = g(kReferenceHz);
+    p.chord.effects.chorus = g(kChordChorus) * .01f;
+    p.autos.effects.chorus = g(kAutoChorus) * .01f;
+    p.pad.effects.chorus = g(kPadChorus) * .01f;
+    p.singer.room_send = g(kSingerRoom) * .01f;
+    p.chord.room_send = g(kSingerRoom + 1) * .01f;
+    p.autos.room_send = g(kSingerRoom + 2) * .01f;
+    p.pad.room_send = g(kSingerRoom + 3) * .01f;
     p.room_decay_seconds = g(kRoomDecay);
     p.room_tone = g(kRoomTone) * .01f;
 
@@ -156,9 +157,9 @@ class Multivoicer : public MvPlugin {
     p.pad.width = g(kPadWidth) * .01f;
     p.pad.motion = g(kPadMotion) * .01f;
     p.pad.formant_semitones = g(kPadFormant);
-    p.pad.attack_ms = g(kPadIn);
-    p.pad.release_ms = g(kPadOut);
-    p.pad.length_ms = g(kPadLen);
+    p.pad.attack_ms = g(kPadAttack);
+    p.pad.release_ms = g(kPadRelease);
+    p.pad.length_ms = g(kPadLength);
     h->Set(p);
     {
       const bool f = g(kPadNotes) > .5f;
@@ -172,7 +173,7 @@ class Multivoicer : public MvPlugin {
            keeps these */
       h->SetPadFollowsKeys(f);
     }
-    h->SetJustIntonation(g(kJust) > .5f);
+    h->SetJustIntonation(g(kJustTriads) > .5f);
     float late = 0;
     for (const auto& q : p.autos.voices)
       late = std::max(
@@ -184,7 +185,7 @@ class Multivoicer : public MvPlugin {
                                 p.pad.release_ms) *
                        h->sample_rate());
     if (!commands) return;
-    const bool b = g(kSustain) > .5f, a = g(kPadAgain) > .5f;
+    const bool b = g(kSustain) > .5f, a = g(kCatchAgain) > .5f;
     if (h->now() < quiet) {
     } else if (b != button)
       byParameter(b);
@@ -202,7 +203,7 @@ class Multivoicer : public MvPlugin {
       0;  // samples until every release and delay is over. The room comes on
           // top, and may begin or end without a setting being touched, so the
           // host is told at the end of each block
-  int base() const { return (int)(g(kKeyBase) + .5f); }
+  int base() const { return (int)(g(kCatchKey) + .5f); }
   int offset() const { return byKey ? played : knob; }
   void choose(int key) {
     played = std::clamp(key - base() - kMiddle, -24, 24);
@@ -274,13 +275,13 @@ class Multivoicer : public MvPlugin {
   // Afterwards they are the song's, and a parameter only tells what the host
   // last said
   using SongMemory = multivoicer::SongMemory;
-  std::unique_ptr<SongMemory> song{new SongMemory(kCount)};
+  std::unique_ptr<SongMemory> song{new SongMemory(kNumParameters)};
   bool mine = false, rules = false;
-  float is[kCount] = {}, known[kCount] = {}, sent[kCount] = {},
-        wait[kCount] = {};
-  bool waits[kCount] = {};
-  int64_t sentAt[kCount] = {};
-  uint32_t got[kCount] = {},
+  float is[kNumParameters] = {}, known[kNumParameters] = {},
+        sent[kNumParameters] = {}, wait[kNumParameters] = {};
+  bool waits[kNumParameters] = {};
+  int64_t sentAt[kNumParameters] = {};
+  uint32_t got[kNumParameters] = {},
            gotAll =
                0;  // is: now; known: the parameter when last looked at; sent:
                    // the window's last turn, and when; wait: turned while the
@@ -302,7 +303,7 @@ class Multivoicer : public MvPlugin {
     if (ago < (int64_t)(.25f * h->sample_rate()))
       return true; /* nobody goes from the mouse to a controller so fast, and a
                       fast mouse may have said more than the log holds */
-    const float e = 1e-4f * (defs[k].hi - defs[k].lo);
+    const float e = 1e-4f * (kParameters[k].hi - kParameters[k].lo);
     for (int i = 0;
          i < std::min<int>(LOG, (int)mail[k].n.load(std::memory_order_acquire));
          i++)
@@ -321,7 +322,7 @@ class Multivoicer : public MvPlugin {
     const int64_t n = h->now();
     if (reload) {
       reload = open = false;
-      for (int k = 0; k < kCount; k++) {
+      for (int k = 0; k < kNumParameters; k++) {
         got[k] = mail[k].n.load(std::memory_order_acquire);
         waits[k] = false;
       }
@@ -330,8 +331,8 @@ class Multivoicer : public MvPlugin {
     if (forgetSong.exchange(false, std::memory_order_acq_rel)) {
       open = false;
       song->Clear();
-      for (int k = 0; k < kCount; k++)
-        if (remembered(k)) {
+      for (int k = 0; k < kNumParameters; k++)
+        if (IsRemembered(k)) {
           got[k] = mail[k].n.load(std::memory_order_acquire);
           sent[k] = known[k] = mail[k].x.load(std::memory_order_relaxed);
           sentAt[k] = n;
@@ -347,8 +348,8 @@ class Multivoicer : public MvPlugin {
     }
     if (rolling && !open) {
       if (!song->IsActive()) {
-        float b[kCount];
-        for (int k = 0; k < kCount; k++) {
+        float b[kNumParameters];
+        for (int k = 0; k < kNumParameters; k++) {
           if (const uint32_t c = mail[k].n.load(std::memory_order_acquire);
               c != got[k]) {
             got[k] = c;
@@ -367,7 +368,7 @@ class Multivoicer : public MvPlugin {
       taping = tape;
       passOf = pass;
       moved = true;
-      for (int k = 0; k < kCount; k++)
+      for (int k = 0; k < kNumParameters; k++)
         if (waits[k]) {
           waits[k] = false;
           song->Turn(hostIsOffline ? where : pos, k, wait[k]);
@@ -393,7 +394,7 @@ class Multivoicer : public MvPlugin {
     };
     if (const uint32_t a = mails.load(std::memory_order_acquire); a != gotAll) {
       gotAll = a;
-      for (int k = 0; k < kCount; k++)
+      for (int k = 0; k < kNumParameters; k++)
         if (const uint32_t c = mail[k].n.load(std::memory_order_acquire);
             c != got[k]) {
           got[k] = c;
@@ -404,8 +405,8 @@ class Multivoicer : public MvPlugin {
     }
     if (preset.exchange(false) && n >= quiet) {
       stale = false;
-      for (int k = 0; k < kCount; k++)
-        if (remembered(k)) {
+      for (int k = 0; k < kNumParameters; k++)
+        if (IsRemembered(k)) {
           known[k] = par(k);
           turn(k, known[k]);
         }
@@ -419,10 +420,11 @@ class Multivoicer : public MvPlugin {
     // that room stays for turns
     if (stale) {
       stale = false;
-      for (int k = 0; k < kCount; k++)
-        if (remembered(k)) {
+      for (int k = 0; k < kNumParameters; k++)
+        if (IsRemembered(k)) {
           const float x = par(k);
-          if (std::fabs(x - known[k]) <= 1e-5f * (defs[k].hi - defs[k].lo))
+          if (std::fabs(x - known[k]) <=
+              1e-5f * (kParameters[k].hi - kParameters[k].lo))
             continue; /* the same, but for the host's rounding */
           known[k] = x;
           moved |= song->IsLeftToHost(k);
@@ -445,7 +447,7 @@ class Multivoicer : public MvPlugin {
   void settle(double t) {
     song->ValuesAt(t, is);
     due = rolling ? song->NextChange(t) : 1e12;
-    for (int k = 0; k < kCount; k++)
+    for (int k = 0; k < kNumParameters; k++)
       if (song->IsLeftToHost(k))
         is[k] = par(k);
       else if (waits[k])
@@ -454,7 +456,7 @@ class Multivoicer : public MvPlugin {
   void tell() {
     constexpr auto rx = std::memory_order_relaxed;
     if (!mine) return;
-    for (int k = 0; k < kCount; k++) {
+    for (int k = 0; k < kNumParameters; k++) {
       snap.now[k].v.store(is[k], rx);
       snap.now[k].taken.store(got[k], std::memory_order_release);
     }
@@ -464,17 +466,17 @@ class Multivoicer : public MvPlugin {
       counted = h->now();
       snap.moves.store(song->NumMoves(), rx);
       snap.full.store(song->NumChanges() >= song->capacity() - 2, rx);
-      for (int k = 0; k < kCount; k++)
+      for (int k = 0; k < kNumParameters; k++)
         snap.now[k].marked.store(song->NumChanges(k) > 0, rx);
     }
   }
   void load(const char* value) {
-    std::unique_ptr<SongMemory> c(new SongMemory(kCount));
-    float d[kCount], lo[kCount], hi[kCount];
-    for (int k = 0; k < kCount; k++) {
-      d[k] = defs[k].def;
-      lo[k] = defs[k].lo;
-      hi[k] = defs[k].hi;
+    std::unique_ptr<SongMemory> c(new SongMemory(kNumParameters));
+    float d[kNumParameters], lo[kNumParameters], hi[kNumParameters];
+    for (int k = 0; k < kNumParameters; k++) {
+      d[k] = kParameters[k].def;
+      lo[k] = kParameters[k].lo;
+      hi[k] = kParameters[k].hi;
     }
     c->SetBase(d);
     if (value && value[0] && value[0] != '-') {
@@ -490,15 +492,15 @@ class Multivoicer : public MvPlugin {
   // turns that wait are saved as if the song had been played from where it
   // stands; the memory itself goes on waiting
   String store() const {
-    std::unique_ptr<SongMemory> c(new SongMemory(kCount));
+    std::unique_ptr<SongMemory> c(new SongMemory(kNumParameters));
     {
       std::lock_guard<std::mutex> g(song->mutex());
       if (forgetSong.load()) return String("-");
       song->CopyTo(*c);
       if (!reload)
-        for (int k = 0; k < kCount; k++) {
+        for (int k = 0; k < kNumParameters; k++) {
           const bool unseen =
-              remembered(k) &&
+              IsRemembered(k) &&
               mail[k].n.load(std::memory_order_acquire) != got[k];
           if (unseen || waits[k]) {
             c->LeaveToHost(k, false);
@@ -711,7 +713,7 @@ class Multivoicer : public MvPlugin {
     boxed = 0;
     grabN = -1000000;
     quiet = handsOn = counted = 0;
-    std::fill(sentAt, sentAt + kCount, (int64_t)-1000000);
+    std::fill(sentAt, sentAt + kNumParameters, (int64_t)-1000000);
     wheel = 0;
     expect = -1;
     byKey = choosing = learning = false;
@@ -723,7 +725,8 @@ class Multivoicer : public MvPlugin {
 
  public:
   Multivoicer() {
-    for (int i = 0; i < kCount; i++) v[i] = known[i] = defs[i].def;
+    for (int i = 0; i < kNumParameters; i++)
+      v[i] = known[i] = kParameters[i].def;
     renew(getSampleRate());
   }
 
@@ -739,7 +742,7 @@ class Multivoicer : public MvPlugin {
   }
   int64_t getUniqueId() const override { return d_cconst('J', 'M', 'v', 'c'); }
   void initParameter(uint32_t i, Parameter& p) override {
-    const D& d = defs[i];
+    const D& d = kParameters[i];
     p.name = d.name;
     p.symbol = d.sym;
     p.unit = d.unit;
@@ -759,7 +762,7 @@ class Multivoicer : public MvPlugin {
       p.enumValues.restrictedMode = true;
       p.enumValues.values = e;
     };
-    if (i == kFrozen) en({"-", "- "});
+    if (i == kRetiredFrozen) en({"-", "- "});
     if (i == kPadNotes) en({"Held chord", "Follow keys"});
     if (i == kControlKeys) en({"Off", "On"});
     if (i == kKey)
@@ -775,24 +778,25 @@ class Multivoicer : public MvPlugin {
       p.enumValues.restrictedMode = true;
       p.enumValues.values = e;
     }
-    if (i == kModel || i == kPModel || i == kCModel || i == kHModel)
+    if (i == kInputDriveModel || i == kPadDriveModel || i == kChordDriveModel ||
+        i == kAutoDriveModel)
       en({"Tape", "Tube", "Clip"});
-    if (i == kWheel) en({"Fifths", "Semitones"});
-    if (i == kMaxSlide) en({"1", "2", "Scale step", "5", "12", "No limit"});
+    if (i == kWheelOrder) en({"Fifths", "Semitones"});
+    if (i == kSlideLimit) en({"1", "2", "Scale step", "5", "12", "No limit"});
     if (i == kPanMode) en({"Standard", "Custom", "Choir"});
-    if (i == kTuneTo) en({"Scale", "Held keys"});
+    if (i == kTuneTarget) en({"Scale", "Held keys"});
   }
-  void initProgramName(uint32_t i, String& n) override { n = progNames[i]; }
+  void initProgramName(uint32_t i, String& n) override { n = kPresetNames[i]; }
   float getParameterValue(uint32_t i) const override { return par(i); }
   void setParameterValue(uint32_t i, float x) override {
-    if (i >= kCount || !(std::fabs(x) < 1e6f)) return;
-    x = std::clamp(x, defs[i].lo, defs[i].hi);
+    if (i >= kNumParameters || !(std::fabs(x) < 1e6f)) return;
+    x = std::clamp(x, kParameters[i].lo, kParameters[i].hi);
     v[i].store(x, std::memory_order_relaxed);
     dirty.store(true, std::memory_order_release);
   }
   void loadProgram(uint32_t i) override {
-    for (int k = 0; k < kCount; k++)
-      v[k].store(progValue(i, k), std::memory_order_relaxed);
+    for (int k = 0; k < kNumParameters; k++)
+      v[k].store(PresetValue(i, k), std::memory_order_relaxed);
     preset = true;
     dirty.store(true, std::memory_order_release);
   }
@@ -862,8 +866,8 @@ class Multivoicer : public MvPlugin {
     if (on && learning) {
       learning = false;
       taught = a;
-      v[kKeyBase].store((float)std::min<int>(a, 125),
-                        std::memory_order_relaxed);
+      v[kCatchKey].store((float)std::min<int>(a, 125),
+                         std::memory_order_relaxed);
       snap.learnt.store(std::min<int>(a, 125), std::memory_order_relaxed);
       return;
     }  // the window writes it into the parameter, so that the host hears of it
@@ -1127,10 +1131,10 @@ class Multivoicer : public MvPlugin {
                               h->reference()
                         : 0,
                     rx);
-    for (int i = 0; i < 3 * kIvN; i++) {
-      const auto& x = h->autos().voice(i % kIvN, i / kIvN);
+    for (int i = 0; i < 3 * kNumAutoVoices; i++) {
+      const auto& x = h->autos().voice(i % kNumAutoVoices, i / kNumAutoVoices);
       auto& s = snap.v[96 + i];
-      s.pitch.store(h->autos().pitch(i % kIvN) - h->reference(), rx);
+      s.pitch.store(h->autos().pitch(i % kNumAutoVoices) - h->reference(), rx);
       s.pan.store(x.pan == multivoicer::kNoPan ? 0 : x.pan, rx);
       s.level.store(h->pitch().voiced() ? x.envelope * x.level : 0, rx);
       s.state.store(x.is_on && h->corrector().is_singing() ? 4 : 0, rx);

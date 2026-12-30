@@ -7,118 +7,120 @@
 #include "music/scale.h"
 START_NAMESPACE_DISTRHO
 // The order is part of the saved format: hosts store automation by index.
-// Append only. Retired parameters stay in place, hidden: kFrozen, both tones
+// Append only. Retired parameters stay in place, hidden: kRetiredFrozen, both tones
 // (now the filters), both detunes.
 enum P {
   kSustain,
   kSlide,
-  kTone,
+  kRetiredTone,
   kWidth,
-  kVoices,
-  kLead,
+  kChordLevel,
+  kSingerLevel,
   kCopies,
-  kDetune,
+  kRetiredDetune,
   kAttack,
   kRelease,
-  kFollow,
-  kFrozen,
+  kVibrato,
+  kRetiredFrozen,
   kDrift,
   kFormant,
-  kTune,
-  kTuneMs,
+  kTuneOn,
+  kTuneSpeed,
   kKey,
   kScale,
   kPadLevel,
-  kPadTone,
+  kRetiredPadTone,
   kPadWidth,
   kPadMotion,
   kPadFormant,
-  kPadDetune,
-  kPadIn,
-  kPadOut,
-  kPadLen,
+  kRetiredPadDetune,
+  kPadAttack,
+  kPadRelease,
+  kPadLength,
   kPadNotes,
-  kPadAgain,
+  kCatchAgain,
   kPanStart,
   kControlKeys,
   kTranspose,
-  kJust,
-  kMaxSlide,
+  kJustTriads,
+  kSlideLimit,
   kPanMode,
-  kPanMin,
+  kPanFloor,
   kPanSlope,
   kTuneAmount,
-  kTuneVib,
+  kTuneVibrato,
   kTuneHold,
-  kTuneTo,
-  kKeyBase,
-  kFxOn,
-  kGate,
-  kHp,
-  kDeess,
-  kComp,
-  kRatio,
-  kDrive,
-  kLowHz,
-  kLow,
-  kHighHz,
-  kHigh,
-  kLp,
-  kLeadFx,
-  kPFxOn,
-  kPHp,
-  kPDrive,
-  kPLowHz,
-  kPLow,
-  kPHighHz,
-  kPHigh,
-  kPLp,
-  kIv,
-  kHarmOn = kIv + 24,
-  kHarmLevel,
-  kHarmFormant,
-  kCFxOn,
-  kCHp,
-  kCDrive,
-  kCLowHz,
-  kCLow,
-  kCHighHz,
-  kCHigh,
-  kCLp,
-  kCModel,
-  kHFxOn,
-  kHHp,
-  kHDrive,
-  kHLowHz,
-  kHLow,
-  kHHighHz,
-  kHHigh,
-  kHLp,
-  kHModel,
-  kModel,
-  kPModel,
+  kTuneTarget,
+  kCatchKey,
+  kInputEffectsOn,
+  kInputGate,
+  kInputHighPass,
+  kInputDeEss,
+  kInputThreshold,
+  kInputRatio,
+  kInputDrive,
+  kInputLowBoostHz,
+  kInputLowBoost,
+  kInputHighBoostHz,
+  kInputHighBoost,
+  kInputLowPass,
+  kRetiredSingerEffects,
+  kPadEffectsOn,
+  kPadHighPass,
+  kPadDrive,
+  kPadLowBoostHz,
+  kPadLowBoost,
+  kPadHighBoostHz,
+  kPadHighBoost,
+  kPadLowPass,
+  kAutoVoices,
+  kAutoOn = kAutoVoices + 24,
+  kAutoLevel,
+  kAutoFormant,
+  kChordEffectsOn,
+  kChordHighPass,
+  kChordDrive,
+  kChordLowBoostHz,
+  kChordLowBoost,
+  kChordHighBoostHz,
+  kChordHighBoost,
+  kChordLowPass,
+  kChordDriveModel,
+  kAutoEffectsOn,
+  kAutoHighPass,
+  kAutoDrive,
+  kAutoLowBoostHz,
+  kAutoLowBoost,
+  kAutoHighBoostHz,
+  kAutoHighBoost,
+  kAutoLowPass,
+  kAutoDriveModel,
+  kInputDriveModel,
+  kPadDriveModel,
   kScaleMask,
-  kWheel,
-  kIvAct,
-  kIvDelay = kIvAct + 6,
-  kIvSpread = kIvDelay + 6,
-  kIvLate,
-  kQuantize,
-  kRefHz,
-  kIvCopies,
-  kCChorus = kIvCopies + 6,
-  kHChorus,
-  kPChorus,
-  kRoomYou,
-  kRoomMidi,
-  kRoomAuto,
-  kRoomPad,
+  kWheelOrder,
+  kAutoVoiceActive,
+  kAutoVoiceDelay = kAutoVoiceActive + 6,
+  kAutoPanRange = kAutoVoiceDelay + 6,
+  kAutoDelayRange,
+  kAutoQuantize,
+  kReferenceHz,
+  kAutoVoiceCopies,
+  kChordChorus = kAutoVoiceCopies + 6,
+  kAutoChorus,
+  kPadChorus,
+  kSingerRoom,
+  kChordRoom,
+  kAutoRoom,
+  kPadRoom,
   kRoomDecay,
   kRoomTone,
-  kCount
-};  // kIv: six voices x (on, interval, pan, level)
-static constexpr int kIvN = 6;
-static constexpr int ivp(int voice, int what) { return kIv + 4 * voice + what; }
+  kNumParameters
+};  // kAutoVoices: six voices x (on, interval, pan, level)
+static constexpr int kNumAutoVoices = 6;
+static constexpr int AutoVoiceParameter(int voice, int what) {
+  return kAutoVoices + 4 * voice + what;
+}
 struct D {
   const char *name, *sym, *unit;
   float def, lo, hi;
@@ -128,7 +130,7 @@ static constexpr uint32_t A = kParameterIsAutomatable,
                           I = A | kParameterIsInteger,
                           G = A | kParameterIsLogarithmic,
                           B = I | kParameterIsBoolean, H = kParameterIsHidden;
-static const D defs[kCount] = {
+static const D kParameters[kNumParameters] = {
     {"Sustain", "sustain", "", 0, 0, 1, I | kParameterIsBoolean},
     {"Slide", "slide", "ms", 250, 0, 1000, A},
     {"(retired) Tone", "tone", "%", 100, 0, 100, A | H},
@@ -264,10 +266,11 @@ static const D defs[kCount] = {
 // What the song remembers (song/song_memory.h): all settings but the commands,
 // which the pad track has, the keyboard's own habits, how the wheel is drawn,
 // and the retired ones that nothing reads any more
-static constexpr bool remembered(int i) {
-  return !(i == kSustain || i == kPadAgain || i == kTranspose ||
-           i == kControlKeys || i == kKeyBase || i == kWheel || i == kDetune ||
-           i == kFrozen || i == kPadTone || i == kPadDetune || i == kLeadFx);
+static constexpr bool IsRemembered(int i) {
+  return !(i == kSustain || i == kCatchAgain || i == kTranspose ||
+           i == kControlKeys || i == kCatchKey || i == kWheelOrder ||
+           i == kRetiredDetune || i == kRetiredFrozen || i == kRetiredPadTone ||
+           i == kRetiredPadDetune || i == kRetiredSingerEffects);
 }
 #undef COPIES
 #undef ACT
@@ -279,7 +282,7 @@ static constexpr bool remembered(int i) {
 // sample, and so survive an export. First (A0): catch. Second: let go. Third
 // held + a key: transpose by that key's distance from middle C, which is 39
 // above the first. A keyboard with a transpose of its own sends A0 as another
-// note, so the first key can be taught (kKeyBase), and all else is measured
+// note, so the first key can be taught (kCatchKey), and all else is measured
 // from it
 static constexpr int kMiddle = 39;
 // The one place the version is set: plugin info and window both read it
@@ -289,8 +292,8 @@ static constexpr int kMiddle = 39;
 #define MV_STR2(a, b, c) #a "." #b "." #c
 #define MV_STR(a, b, c) MV_STR2(a, b, c)
 #define MV_VERSION MV_STR(MV_MAJOR, MV_MINOR, MV_PATCH)
-static constexpr int kNumPrograms = 8;
-static const char* const progNames[kNumPrograms] = {
+static constexpr int kNumPresets = 8;
+static const char* const kPresetNames[kNumPresets] = {
     "Start here", "Pitch correction only",
     "Re-attack",  "Slide",
     "Dark slide", "Choir",
@@ -302,24 +305,24 @@ struct Set {
   float value;
 };
 static const Set sets[] = {
-    {1, kVoices, -40},   {1, kTune, 1},        {1, kTuneMs, 25},
-    {2, kSlide, 0},      {2, kAttack, 14},     {3, kWidth, 80},
-    {4, kSlide, 350},    {4, kCLp, 2000},      {4, kWidth, 90},
-    {4, kCopies, 2},     {4, kAttack, 40},     {4, kRelease, 220},
-    {4, kDrift, 6},      {4, kFormant, -0.6f}, {5, kPanMode, 2},
-    {5, kPanSlope, 30},  {5, kDrift, 8},       {5, kAttack, 30},
-    {6, kPadIn, 350},    {6, kPadOut, 2800},   {6, kPadMotion, 75},
-    {6, kPadWidth, 130}, {7, kVoices, -40},    {7, kPadNotes, 1},
-    {7, kPadIn, 25},     {7, kPadOut, 350}};
-static inline float progValue(int prog, int param) {
-  float x = defs[param].def;
+    {1, kChordLevel, -40}, {1, kTuneOn, 1},          {1, kTuneSpeed, 25},
+    {2, kSlide, 0},        {2, kAttack, 14},         {3, kWidth, 80},
+    {4, kSlide, 350},      {4, kChordLowPass, 2000}, {4, kWidth, 90},
+    {4, kCopies, 2},       {4, kAttack, 40},         {4, kRelease, 220},
+    {4, kDrift, 6},        {4, kFormant, -0.6f},     {5, kPanMode, 2},
+    {5, kPanSlope, 30},    {5, kDrift, 8},           {5, kAttack, 30},
+    {6, kPadAttack, 350},  {6, kPadRelease, 2800},   {6, kPadMotion, 75},
+    {6, kPadWidth, 130},   {7, kChordLevel, -40},    {7, kPadNotes, 1},
+    {7, kPadAttack, 25},   {7, kPadRelease, 350}};
+static inline float PresetValue(int prog, int param) {
+  float x = kParameters[param].def;
   for (const Set& q : sets)
     if (q.prog == prog && q.param == param) x = q.value;
   return x;
 }
 // What the window draws. Written once per block by the audio thread, read by
 // the window; relaxed atomics, no locks.
-static constexpr int kDots = 96 + 3 * kIvN;
+static constexpr int kDots = 96 + 3 * kNumAutoVoices;
 struct Snapshot {
   struct V {
     std::atomic<float> pitch{0}, pan{0}, level{0};
@@ -344,7 +347,7 @@ struct Snapshot {
     std::atomic<float> v{0};
     std::atomic<uint32_t> taken{0};
     std::atomic<bool> marked{false};
-  } now[kCount];
+  } now[kNumParameters];
   std::atomic<int> moves{0};
   std::atomic<bool> rules{false}, full{false};
 };
@@ -367,7 +370,7 @@ class MvPlugin : public Plugin {
   struct Mail {
     std::atomic<float> x{0}, log[LOG] = {};
     std::atomic<uint32_t> n{0};
-  } mail[kCount];
+  } mail[kNumParameters];
   std::atomic<uint32_t> mails{0};
   void post(int i, float x) {
     mail[i].log[mail[i].n.load(std::memory_order_relaxed) % LOG].store(
@@ -376,6 +379,6 @@ class MvPlugin : public Plugin {
     mail[i].n.fetch_add(1, std::memory_order_release);
     mails.fetch_add(1, std::memory_order_release);
   }
-  MvPlugin() : Plugin(kCount, kNumPrograms, 2) {}
+  MvPlugin() : Plugin(kNumParameters, kNumPresets, 2) {}
 };
 END_NAMESPACE_DISTRHO

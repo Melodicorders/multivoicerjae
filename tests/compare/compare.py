@@ -34,6 +34,7 @@ DPF = ROOT / "build" / "_deps" / "dpf-src"
 OUTPUTS = ["audio.f32", "states.txt", "parameters.txt", "tail.txt", "window.txt"]
 STRICT = ["-O2", "-ffp-model=strict"]
 RELEASE = ["-O3", "-DNDEBUG", "-ffast-math"]
+REFERENCE_FLAG = "-DMULTIVOICER_REFERENCE"  # the window is linked by the old names
 CXX = os.environ.get("CXX", "clang++")
 JOBS = os.cpu_count() or 4
 
@@ -127,7 +128,7 @@ def scene_names(player, wanted):
 
 def compare(args):
     with futures.ThreadPoolExecutor(2) as pool:
-        old = pool.submit(build, reference_source(), "old", STRICT)
+        old = pool.submit(build, reference_source(), "old", [*STRICT, REFERENCE_FLAG])
         new = pool.submit(build, ROOT / "source", "new",
                           shlex.split(args.current_flags) if args.current_flags else STRICT)
         old, new = old.result(), new.result()
@@ -166,7 +167,7 @@ def sanitize(args):
 
 def speed(args):
     with futures.ThreadPoolExecutor(2) as pool:
-        old = pool.submit(build, reference_source(), "old-release", RELEASE)
+        old = pool.submit(build, reference_source(), "old-release", [*RELEASE, REFERENCE_FLAG])
         new = pool.submit(build, ROOT / "source", "new-release", RELEASE)
         old, new = old.result(), new.result()
     scene = args.scene or "full"
