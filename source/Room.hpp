@@ -21,7 +21,7 @@
 #pragma once
 #include <cstdint>
 
-#include "Chain.hpp"
+#include "dsp/filter.h"
 struct Room {
   static constexpr int
       NL = 1 << 15,
@@ -57,8 +57,9 @@ struct Room {
              // silent from there on; hold: the longest way through
   float c[NC], to[NC], dc[NC], s[D], lp[2], want[2], mid[2], now[2], fs, kq;
   bool moving;
-  Chain::Svf hp;  // settings: log2 of decay, tone; they glide in two stages, so
-                  // that they start and stop without a corner
+  multivoicer::Filter
+      hp;  // settings: log2 of decay, tone; they glide in two stages, so
+           // that they start and stop without a corner
   static int prime(float x) {
     for (int q = std::max(2, (int)std::lround(x));; q++) {
       int k = 2;
@@ -81,11 +82,8 @@ struct Room {
     for (int i = 0; i < 8; i++) hold = std::max(hold, n[i] + n[8 + i]);
     hold += before();
     kq = 1 - std::exp(-16 / (0.03f * fs));
-    hp = Chain::Svf();
-    hp.set(std::tan((float)M_PI * 120 / fs));
-    hp.m0 = 1;
-    hp.m1 = -hp.k;
-    hp.m2 = -1;
+    hp = multivoicer::Filter();
+    hp.SetHighPass(multivoicer::WarpFrequency(120, fs));
     clear();
   }
   int before() const {
@@ -103,7 +101,7 @@ struct Room {
   }
   void rest() {
     t = until = 0;
-    hp.clear();
+    hp.Clear();
     std::memset(s, 0, sizeof s);
     lp[0] = lp[1] = 0;
     for (int i = 0; i < 2; i++) mid[i] = now[i] = want[i];
@@ -191,7 +189,7 @@ struct Room {
     const float in[2] = {L, R};
     float e[2], o[D], y[8], z[8];
     for (int k = 0; k < 2; k++) {
-      const float x = hp.run(k, in[k] * c[IN] + 1e-20f),
+      const float x = hp.Process(k, in[k] * c[IN] + 1e-20f),
                   v = (x - lp[k]) * c[LP], l = lp[k] + v;
       lp[k] = l + v;
       pre[t & (ND - 1)][k] = l;

@@ -37,6 +37,8 @@ dpf_add_plugin(Multivoicer
   TARGETS vst3
   UI_TYPE opengl
   FILES_DSP source/Multivoicer.cpp
+            source/dsp/chorus.cc
+            source/dsp/delay.cc
   FILES_UI source/UI.cpp)
 target_include_directories(Multivoicer PUBLIC source)
 # the sources use M_PI, which Microsoft's compiler only defines on request

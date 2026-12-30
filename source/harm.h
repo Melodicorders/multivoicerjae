@@ -12,8 +12,8 @@
 #include <cstring>
 
 #include "Chain.hpp"
-#include "Echo.hpp"
 #include "Room.hpp"
+#include "dsp/delay.h"
 // How far from the centre a note may sit, 0..1, as a function of its pitch
 struct Pan {
   int mode = 0;
@@ -163,7 +163,7 @@ struct Harm {
                          the others nor a ringing pad hear the count change */
   Voice ld;
   Voice iv[18]; /* voice i's copy c is i+6c */
-  Echo echo[6];
+  multivoicer::Delay echo[6];
   bool seat[18], listed[18];
   float shade[18], part[6];
   struct Even {
@@ -264,7 +264,7 @@ struct Harm {
     while (DEC < 32 && fs / (DEC * 2) > 10500) DEC *= 2;
     dk = 1 - std::exp(-2 * (float)M_PI * 2707 / fs);
     r44 = 44100 / fs;
-    for (auto& e : echo) e.prepare(fs);
+    for (auto& e : echo) e.Prepare(fs);
     room_.prepare(fs);
     roomOn = false;
     reset();
@@ -371,7 +371,7 @@ struct Harm {
     ld.next = 0;
   }
   void hush() {
-    for (auto& e : echo) e.clear();
+    for (auto& e : echo) e.Clear();
   }
   // the room falls silent at once, but for 5 ms in which its last value fades,
   // or it would tick
@@ -413,7 +413,7 @@ struct Harm {
   //    What delays and choruses hold from before is heard on for 5 ms, falling
   bool jumped = false;
   void jump() {
-    for (auto& e : echo) e.jump();
+    for (auto& e : echo) e.Jump();
     for (Chain* c : {&chordC, &harmC, &caughtC, &caughtH, &padC, &padS})
       c->jump();
     empty();
@@ -1833,7 +1833,7 @@ struct Harm {
         }
     if (!pad)
       for (int i = 0; i < 6; i++) {
-        Echo& e = echo[i];
+        multivoicer::Delay& e = echo[i];
         float l = 0, r = 0, wl = 0, wr = 0;
         int any = 0;
         for (int j = i; j < 18; j += 6) {
@@ -1874,14 +1874,15 @@ struct Harm {
         }
         if (any > 1 || copies(i) > 1 || even[i].g[0] != 1 || even[i].g[1] != 1)
           hold(even[i], l, r, wl, wr, any > 1);
-        if (any || e.ringing()) {
-          if ((n & 15) == 0 || e.fresh())
-            e.set((int)std::lround(p.iv[i].delay * p.rangeDelay * 0.001f * fs));
-          e.run(l, r);
+        if (any || e.IsRinging()) {
+          if ((n & 15) == 0 || e.IsAtStart())
+            e.SetDelay(
+                (int)std::lround(p.iv[i].delay * p.rangeDelay * 0.001f * fs));
+          e.Process(l, r);
           fl += l;
           fr += r;
         } else
-          e.clear();
+          e.Clear();
       }  // a voice that has gone off is followed until its tail is over
     if (ended) balance(Y);
     if (n == Y.balAt) balance(Y, true);

@@ -24,7 +24,8 @@
 #include <cstring>
 #include <new>
 
-#include "Chorus.hpp"
+#include "dsp/chorus.h"
+#include "dsp/filter.h"
 struct FxSet {
   bool on = true;
   float gate = -80, hp = 20, deess = 0, comp = 0, ratio = 3, drive = 0,
@@ -55,29 +56,11 @@ struct Chain {
     }
   };
   Half up[2], dn[2];
-  struct Svf {
-    float g = 0, k = 1.41421356f, a1 = 1, a2 = 0, a3 = 0, m0 = 1, m1 = 0,
-          m2 = 0, z[2][2] = {};
-    void set(float gg) {
-      g = gg;
-      a1 = 1 / (1 + g * (g + k));
-      a2 = g * a1;
-      a3 = g * a2;
-    }
-    void clear() { std::memset(z, 0, sizeof z); }
-    float run(int c, float x) {
-      float* s = z[c];
-      const float v3 = x - s[1], v1 = a1 * s[0] + a2 * v3,
-                  v2 = s[1] + a2 * s[0] + a3 * v3;
-      s[0] = 2 * v1 - s[0];
-      s[1] = 2 * v2 - s[1];
-      return m0 * x + m1 * v1 + m2 * v2;
-    }
-  };
   float fs = 48000;
   int n = 0, nc = 2;
   FxSet t, q;
-  Svf hp, lp, lo, hi, de, em, dm;
+  // em and dm: the tape emphasis above 3 kHz and its inverse
+  multivoicer::Filter hp, lp, lo, hi, de, em, dm;
   float whp = 0, wlp = 0, won = 1, wde = 0, wdr = 0, pre = 1, post = 1,
         x0[2] = {}, f0[2] = {1, 1};
   bool first = true;
@@ -93,22 +76,11 @@ struct Chain {
         Chain(); /* in place: the chorus makes it too big for the stack */
     fs = f;
     nc = channels;
-    if (nc > 1) ch.prepare(fs);
+    if (nc > 1) ch.Prepare(fs);
     dcK = 1 - std::exp(-2 * (float)M_PI * 12 / fs);
-    em.set(tanw(3000));
-    dm = em;
-    {
-      const float A = std::exp2(EMPH * 0.0830482f);
-      em.set(tanw(3000) * std::sqrt(A));
-      em.m0 = A * A;
-      em.m1 = em.k * (1 - A) * A;
-      em.m2 = 1 - A * A;
-      const float B = 1 / A;
-      dm.set(tanw(3000) * std::sqrt(B));
-      dm.m0 = B * B;
-      dm.m1 = dm.k * (1 - B) * B;
-      dm.m2 = 1 - B * B;
-    }
+    const float emphasis = multivoicer::Filter::Amplitude(EMPH);
+    em.SetHighShelfByAmplitude(tanw(3000), emphasis);
+    dm.SetHighShelfByAmplitude(tanw(3000), 1 / emphasis);
     kq = 1 - std::exp(-4 / (0.012f * fs));
     rel = std::exp(-1 / (0.012f * fs));
     rH = std::exp(-1 / (0.012f * fs));
@@ -119,9 +91,7 @@ struct Chain {
     kr = 1 - std::exp(-1 / (0.05f * fs));
     kd = 1 - std::exp(-1 / (0.0015f * fs));
   }
-  float tanw(float hz) const {
-    return std::tan((float)M_PI * std::min(hz, 0.45f * fs) / fs);
-  }
+  float tanw(float hz) const { return multivoicer::WarpFrequency(hz, fs); }
   static float root(float x) { return x / std::sqrt(1 + x * x); }
   static float db(float x) { return std::exp2(x * 0.166096405f); }
   static float gr(float x, float thr, float ratio) {
@@ -143,7 +113,7 @@ struct Chain {
   bool moving = true;
   void tick() {
     const FxSet& f = t;
-    ch.set(f.chorus);
+    ch.SetAmount(f.chorus);
     bool go = first;
     const float eps = 1e-4f;
     auto one = [&](float& a, float b) {
@@ -192,48 +162,30 @@ struct Chain {
     if (!go) return;
     if (wlp > 0 && !was)
       for (int c = 0; c < 2; c++) {
-        lp.z[c][0] = 0;
-        lp.z[c][1] = last[c];
+        lp.SettleAt(c, last[c]);
       }  // the filter wakes up where the sound is, not at zero
-    if (whp > 0) {
-      hp.set(tanw(q.hp));
-      hp.m0 = 1;
-      hp.m1 = -hp.k;
-      hp.m2 = -1;
-    } else
-      hp.clear();
-    if (wlp > 0) {
-      lp.set(tanw(q.lp));
-      lp.m0 = 0;
-      lp.m1 = 0;
-      lp.m2 = 1;
-    } else
-      lp.clear();
+    if (whp > 0)
+      hp.SetHighPass(tanw(q.hp));
+    else
+      hp.Clear();
+    if (wlp > 0)
+      lp.SetLowPass(tanw(q.lp));
+    else
+      lp.Clear();
     if (wde > 0) {
-      de.set(tanw(5500));
-      de.m0 = 1;
-      de.m1 = -de.k;
-      de.m2 = -1;
+      de.SetHighPass(tanw(5500));
     } else {
-      de.clear();
+      de.Clear();
       dGain = dTgt = 1;
     }
-    if (std::fabs(q.low) > 0.01f) {
-      const float A = std::exp2(q.low * 0.0830482f);
-      lo.set(tanw(q.lowHz) / std::sqrt(A));
-      lo.m0 = 1;
-      lo.m1 = lo.k * (A - 1);
-      lo.m2 = A * A - 1;
-    } else
-      lo.clear();
-    if (std::fabs(q.high) > 0.01f) {
-      const float A = std::exp2(q.high * 0.0830482f);
-      hi.set(tanw(q.highHz) * std::sqrt(A));
-      hi.m0 = A * A;
-      hi.m1 = hi.k * (1 - A) * A;
-      hi.m2 = 1 - A * A;
-    } else
-      hi.clear();
+    if (std::fabs(q.low) > 0.01f)
+      lo.SetLowShelf(tanw(q.lowHz), q.low);
+    else
+      lo.Clear();
+    if (std::fabs(q.high) > 0.01f)
+      hi.SetHighShelf(tanw(q.highHz), q.high);
+    else
+      hi.Clear();
     {
       static const float off[3] = {0, -10, 4},
                          even[3] = {
@@ -275,7 +227,7 @@ struct Chain {
     if ((n & 7) == 0) dynamics();
     n++;
     if (won == 0) {
-      ch.skip();
+      ch.Skip();
       return;
     }
     float y[2] = {L, R};
@@ -304,7 +256,7 @@ struct Chain {
     } else
       cGain = 1;
     if (wde > 0) {
-      const float a = de.run(0, y[0]), b = nc > 1 ? de.run(1, y[1]) : a,
+      const float a = de.Process(0, y[0]), b = nc > 1 ? de.Process(1, y[1]) : a,
                   h = std::fabs(a + b) * 0.5f,
                   f = std::fabs(y[0] + y[1]) * 0.5f;
       eH = h > eH ? h : eH * rH;
@@ -317,13 +269,13 @@ struct Chain {
     if (wdr > 0)
       for (int c = 0; c < nc; c++) {
         const bool tape = q.model == 0;
-        const float d = (tape ? em.run(c, y[c]) : y[c]) * pre;
+        const float d = (tape ? em.Process(c, y[c]) : y[c]) * pre;
         float o =
             0.5f *
             (dn[c].B(shape(c, up[c].A(d))) + dn[c].A(shape(c, up[c].B(d)))) *
             post;
         if (tape)
-          o = dm.run(c, o);
+          o = dm.Process(c, o);
         else if (q.model == 1) {
           dcS[c] += dcK * (o - dcS[c]);
           o -= dcS[c];
@@ -333,21 +285,21 @@ struct Chain {
     else
       calm();
     if (whp > 0)
-      for (int c = 0; c < nc; c++) y[c] += whp * (hp.run(c, y[c]) - y[c]);
+      for (int c = 0; c < nc; c++) y[c] += whp * (hp.Process(c, y[c]) - y[c]);
     if (wlp > 0)
-      for (int c = 0; c < nc; c++) y[c] += wlp * (lp.run(c, y[c]) - y[c]);
+      for (int c = 0; c < nc; c++) y[c] += wlp * (lp.Process(c, y[c]) - y[c]);
     else {
       last[0] = y[0];
       last[1] = y[1];
     }
     if (std::fabs(q.low) > 0.01f)
-      for (int c = 0; c < nc; c++) y[c] = lo.run(c, y[c]);
+      for (int c = 0; c < nc; c++) y[c] = lo.Process(c, y[c]);
     if (std::fabs(q.high) > 0.01f)
-      for (int c = 0; c < nc; c++) y[c] = hi.run(c, y[c]);
+      for (int c = 0; c < nc; c++) y[c] = hi.Process(c, y[c]);
     if (nc == 1)
       y[1] = y[0];
     else
-      ch.run(y[0], y[1]);
+      ch.Process(y[0], y[1]);
     L += won * (y[0] * q.trim - L);
     R += won * (y[1] * q.trim - R);
   }
@@ -377,8 +329,8 @@ struct Chain {
       f0[c] = q.model == 2 ? 0 : std::sqrt(1 + b * b);
       dcS[c] = 0;
     }
-    em.clear();
-    dm.clear();
+    em.Clear();
+    dm.Clear();
   }
   float last[2] = {};
   float gl = 0, gd = -999;
@@ -390,9 +342,9 @@ struct Chain {
     return gl;
   }
   void jump() {
-    ch.jump();
-    ch.set(t.chorus);
+    ch.Jump();
+    ch.SetAmount(t.chorus);
   }  // in the song. The amount at once: when the next tick comes depends on
   // what was played before
-  Chorus ch;
+  multivoicer::Chorus ch;
 };
