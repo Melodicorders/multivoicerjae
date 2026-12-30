@@ -23,6 +23,7 @@ add_library(release_flags STATIC
   ${source}/dsp/reverb.cc
   ${source}/engine/audio_history.cc
   ${source}/engine/grain_player.cc
+  ${source}/engine/just_tuner.cc
   ${source}/engine/period_tracker.cc
   ${source}/engine/pitch_detector.cc)
 target_include_directories(release_flags PUBLIC ${source} ${CMAKE_SOURCE_DIR})
@@ -43,6 +44,7 @@ add_executable(unit_tests
   ${source}/dsp/reverb_test.cc
   ${source}/engine/audio_history_test.cc
   ${source}/engine/grain_player_test.cc
+  ${source}/engine/just_tuner_test.cc
   ${source}/engine/period_tracker_test.cc
   ${source}/engine/pitch_detector_test.cc
   ${source}/engine/random_test.cc

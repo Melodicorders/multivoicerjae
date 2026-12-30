@@ -16,6 +16,7 @@
 #include "dsp/reverb.h"
 #include "engine/audio_history.h"
 #include "engine/grain_player.h"
+#include "engine/just_tuner.h"
 #include "engine/period_tracker.h"
 #include "engine/pitch_detector.h"
 #include "engine/random.h"
@@ -96,9 +97,7 @@ struct Harm {
       // changed the bend all pad voices share. ev: in the pad, 1 to 6 for the
       // copies of one automatic voice, whose sum is held even; else 0
   struct Layer {
-    int jr, jm;
-    int64_t jAt, jPress;
-    bool jNew;
+    multivoicer::JustTuner tuner;
     Voice v[MAXV];
     int64_t balAt;
     double net;
@@ -280,9 +279,7 @@ struct Harm {
     gLead = 0;
     for (Layer* y : {&live_, &pad_}) {
       y->balAt = -1;
-      y->jr = -1;
-      y->jAt = -1;
-      y->jPress = -1000000;
+      y->tuner.Prepare(fs);
       y->nSm = 1;
       y->pan = p.pan;
       y->mul = 1;
@@ -330,8 +327,8 @@ struct Harm {
   void restart() {
     hush();
     empty();
-    live_.jr = -1;
-    live_.jAt = -1;
+    live_.tuner.ForgetTriad();
+    live_.tuner.CancelJudgement();
     leadRoot = -1;
     for (auto& x : live_.v) x.on = false;
     std::memset(phys, 0, sizeof phys);
@@ -480,10 +477,7 @@ struct Harm {
         x.next = (double)n;
         k++;
       }
-    pad_.jr = live_.jr;
-    pad_.jm = live_.jm;
-    pad_.jNew = false;
-    pad_.jAt = n + gest();
+    pad_.tuner.Adopt(live_.tuner.triad(), n);
     padOpen = !k;
     padOpenAt = -1;
     pad_.nSm = std::max(k, 1);
@@ -730,8 +724,8 @@ struct Harm {
       s.dev[k] = S.pitch_offset[k];
     }
     s.fx = caught;
-    s.jr = pad_.jr;
-    s.jm = pad_.jm;
+    s.jr = pad_.tuner.triad().root;
+    s.jm = static_cast<int>(pad_.tuner.triad().third);
     s.open = false;
     s.nv = 0;
     if (!p.padFollow)
@@ -782,10 +776,7 @@ struct Harm {
     take(s.fx);
     padPan();
     catches++;
-    pad_.jr = s.jr;
-    pad_.jm = s.jm;
-    pad_.jAt = -1;
-    pad_.jNew = false;
+    pad_.tuner.Restore({s.jr, static_cast<multivoicer::Third>(s.jm)});
     int k = 0, last = -1, autos = 0, ev = 0;
     int8_t of[MAXV] = {0};
     bool keys = false;
@@ -917,7 +908,7 @@ struct Harm {
         if (g > 0) spawn(live_, k, U, (float)k, g);
       }
     balance(live_);
-    live_.jNew = true;
+    live_.tuner.ExpectNewChord();
     retune(live_);
   }
   int64_t gest() const { return (int64_t)(0.06f * fs); }
@@ -959,27 +950,22 @@ struct Harm {
   static int over(int key, int root) {
     return multivoicer::PitchClass(key - root);
   }
-  static bool triad(const Layer& Y, int& root, int& third) {
-    int lo = 999;
+  static multivoicer::HeldKeys heldKeys(const Layer& Y) {
+    multivoicer::HeldKeys keys;
     for (auto& x : Y.v)
-      if (x.on && x.down && !x.orphan && !x.fixed) lo = std::min(lo, x.key);
-    if (lo == 999) return false;
-    int m = 0;
-    for (auto& x : Y.v)
-      if (x.on && x.down && !x.orphan && !x.fixed) m |= 1 << over(x.key, lo);
-    third = m == 0x91 ? 4 : m == 0x89 ? 3 : 0;
-    root = lo % 12;
-    return third != 0;
+      if (x.on && x.down && !x.orphan && !x.fixed) keys.Add(x.key);
+    return keys;
   }
-  void settle(Layer& Y, bool lock) {
-    if (!lock) Y.jr = -1;
+  void settle(Layer& Y, multivoicer::JustTuner::Decision decision) {
+    if (decision == multivoicer::JustTuner::Decision::kKeep) return;
+    const bool lock = decision == multivoicer::JustTuner::Decision::kTune;
+    const multivoicer::Triad& triad = Y.tuner.triad();
     for (auto& x : Y.v)
       if (x.on && x.down && !x.orphan && !x.fixed) {
         x.jl = lock;
-        x.jt =
-            lock ? multivoicer::CentsFromEqual(
-                       over(x.key, Y.jr), static_cast<multivoicer::Third>(Y.jm))
-                 : 0;
+        x.jt = lock ? multivoicer::CentsFromEqual(over(x.key, triad.root),
+                                                  triad.third)
+                    : 0;
         if (x.asg == n && !x.reused) {
           x.jc = x.jt;
           x.jk = lock;
@@ -987,37 +973,17 @@ struct Harm {
       }
   }
   void tune(Layer& Y, bool pressed) {
-    if (!p.just) return;
-    if (pressed) Y.jPress = n;
-    int r, t;
-    if ((pressed || n - Y.jPress < (int64_t)(0.15f * fs)) && triad(Y, r, t)) {
-      Y.jr = r;
-      Y.jm = t;
-      Y.jNew = false;
-      settle(Y, true);
-    } else {
-      Y.jNew = Y.jNew || pressed;
-      Y.jAt = n + gest();
-    }
+    if (p.just) settle(Y, Y.tuner.KeysChanged(heldKeys(Y), pressed, n));
   }
   void retune(Layer& Y) {
-    Y.jAt = -1;
-    if (!p.just) return;
-    int r, t;
-    if (triad(Y, r, t)) {
-      Y.jr = r;
-      Y.jm = t;
-      settle(Y, true);
-    } else if (Y.jNew || n - Y.jPress < (int64_t)(0.25f * fs))
-      settle(Y, false); /* keys lifted right after a press are the end of a
-                           chord change, not of a chord */
-    else {
-      bool any = false;
-      for (auto& x : Y.v)
-        if (x.on && x.down) any = true;
-      if (!any) Y.jr = -1;
+    if (!p.just) {
+      Y.tuner.CancelJudgement();
+      return;
     }
-    Y.jNew = false;
+    bool any = false;
+    for (auto& x : Y.v)
+      if (x.on && x.down) any = true;
+    settle(Y, Y.tuner.Judge(heldKeys(Y), !any, n));
   }
   void setJust(bool on) {
     if (on == p.just) return;
@@ -1025,10 +991,12 @@ struct Harm {
     for (Layer* Y : {&live_, &pad_}) {
       if (Y == &pad_ && !p.padFollow) continue; /* a held pad stays as caught */
       if (on) {
-        Y->jNew = true;
+        Y->tuner.ExpectNewChord();
         retune(*Y);
-      } else
-        settle(*Y, false);
+      } else {
+        Y->tuner.ForgetTriad();
+        settle(*Y, multivoicer::JustTuner::Decision::kRelease);
+      }
     }
   }
   void press(Layer& Y, int key, float g) {
@@ -1270,8 +1238,8 @@ struct Harm {
   }
   void allOff() {
     hush();
-    live_.jr = -1;
-    if (p.padFollow) pad_.jr = -1;
+    live_.tuner.ForgetTriad();
+    if (p.padFollow) pad_.tuner.ForgetTriad();
     for (auto& x : live_.v) x.down = false;
     if (p.padFollow)
       for (auto& x : pad_.v) x.down = false;
@@ -1591,7 +1559,7 @@ struct Harm {
       }  // a voice that has gone off is followed until its tail is over
     if (ended) balance(Y);
     if (n == Y.balAt) balance(Y, true);
-    if (n == Y.jAt) retune(Y);
+    if (Y.tuner.IsDue(n)) retune(Y);
     if (act) Y.nSm += 0.0003f * r44 * (act - Y.nSm);
     Y.gain += 0.004f * r44 * (f.gain - Y.gain);
     Y.hgain += 0.004f * r44 * (f.hgain - Y.hgain);
@@ -1945,7 +1913,7 @@ struct Harm {
       if (p.padFollow) fp.bend = bend + ref;
       gLead += 0.004f * r44 * (p.lead - gLead);
       if ((n & 15) == 0) {
-        if (pad_.jr >= 0) sharedWobble();
+        if (pad_.tuner.triad().root >= 0) sharedWobble();
         if ((n & 63) == 0) {
           leadRoot = -1;
           if (p.just) {
@@ -1953,9 +1921,9 @@ struct Harm {
             for (auto& q : live_.v)
               if (q.on && q.down) keys = true;
             const Layer& Y = keys ? live_ : pad_;
-            if (Y.jr >= 0 && (keys || anyPad())) {
-              leadRoot = Y.jr;
-              leadThird = Y.jm;
+            if (Y.tuner.triad().root >= 0 && (keys || anyPad())) {
+              leadRoot = Y.tuner.triad().root;
+              leadThird = static_cast<int>(Y.tuner.triad().third);
             }
           }
         }
