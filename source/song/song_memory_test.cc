@@ -383,9 +383,7 @@ TEST_F(SongMemoryTest, CopyGoesOnWithThePass) {
   EXPECT_EQ(copy.ValueAt(8, 0), 7);
 }
 
-// Fails in optimized builds with -ffast-math, where Clang drops the test of the
-// bits as well: a NaN is stored.
-TEST_F(SongMemoryTest, DISABLED_IgnoresNumbersThatAreNotFinite) {
+TEST_F(SongMemoryTest, IgnoresNumbersThatAreNotFinite) {
   constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
   constexpr float kInfinity = std::numeric_limits<float>::infinity();
   Record(0, 10, {{2, kNan}, {3, kInfinity}, {kNan, 5}});

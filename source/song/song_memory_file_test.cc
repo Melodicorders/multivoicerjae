@@ -299,9 +299,7 @@ TEST_F(SongMemoryFileTest, SurvivesRandomDamage) {
   }
 }
 
-// Fails in optimized builds with -ffast-math, where Clang drops the test of the
-// bits as well.
-TEST_F(SongMemoryFileTest, DISABLED_RefusesNumbersThatAreNotFinite) {
+TEST_F(SongMemoryFileTest, RefusesNumbersThatAreNotFinite) {
   constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
   constexpr float kInfinity = std::numeric_limits<float>::infinity();
   for (float bad : {kNan, kInfinity, -kInfinity}) {

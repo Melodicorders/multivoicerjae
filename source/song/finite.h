@@ -9,17 +9,15 @@
 
 namespace multivoicer {
 
-// Returns whether x is neither infinite nor NaN. It looks at the bits, because
-// under -ffast-math the compiler believes that there are no such numbers, and
-// drops std::isfinite().
-//
-// Known fault: when Clang optimizes with -ffast-math it drops this test too, so
-// the released plugin lets such numbers through.
+// Returns whether x is neither infinite nor NaN. Under -ffast-math the compiler
+// believes that there are no such numbers. It drops std::isfinite(), and a test
+// of the bits as well, unless they are volatile.
 inline bool IsFinite(double x) {
   constexpr uint64_t kExponent = 0x7FF0000000000000;
   uint64_t bits;
   std::memcpy(&bits, &x, sizeof bits);
-  return (bits & kExponent) != kExponent;
+  const volatile uint64_t kept_bits = bits;
+  return (kept_bits & kExponent) != kExponent;
 }
 
 }  // namespace multivoicer
