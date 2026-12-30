@@ -1075,15 +1075,15 @@ class Multivoicer : public MvPlugin {
       const bool pad = q >= 48;
       const auto& x = pad ? h->pad_.v[q - 48] : h->live_.v[q];
       auto& s = snap.v[q];
-      const bool wait = pad && x.slot < 0;
+      const bool wait = pad && x.vowel < 0;
       s.pitch.store(
-          x.p2 + x.jc * .01f +
+          x.pitch + x.just_cents * .01f +
               (pad && !h->p.padFollow ? h->caught.bend - h->ref : h->bend),
           rx);
-      s.pan.store(x.panC > 9 ? 0 : x.panC, rx);
-      s.level.store(wait ? 1 : x.env * x.vel, rx);
-      s.state.store(!x.on ? 0 : wait ? 3 : pad ? 2 : 1, rx);
-      if (pad && x.on && x.down && x.uni == 0) c++;
+      s.pan.store(x.pan == multivoicer::kNoPan ? 0 : x.pan, rx);
+      s.level.store(wait ? 1 : x.envelope * x.level, rx);
+      s.state.store(!x.is_on ? 0 : wait ? 3 : pad ? 2 : 1, rx);
+      if (pad && x.is_on && x.is_held && x.copy == 0) c++;
     }
     snap.sung.store(
         h->pitch.voiced()
@@ -1094,9 +1094,9 @@ class Multivoicer : public MvPlugin {
       const auto& x = h->iv[i];
       auto& s = snap.v[96 + i];
       s.pitch.store(h->ivAt[i % kIvN] - h->ref, rx);
-      s.pan.store(x.panC > 9 ? 0 : x.panC, rx);
-      s.level.store(h->pitch.voiced() ? x.env * x.vel : 0, rx);
-      s.state.store(x.on && h->sung ? 4 : 0, rx);
+      s.pan.store(x.pan == multivoicer::kNoPan ? 0 : x.pan, rx);
+      s.level.store(h->pitch.voiced() ? x.envelope * x.level : 0, rx);
+      s.state.store(x.is_on && h->sung ? 4 : 0, rx);
     }
     snap.wheel.store(wheel, rx);
     snap.fixed.store(
