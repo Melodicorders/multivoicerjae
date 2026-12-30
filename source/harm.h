@@ -26,6 +26,7 @@
 #include "engine/voice.h"
 #include "engine/voice_group.h"
 #include "engine/vowel.h"
+#include "engine/vowel_finder.h"
 #include "music/interval.h"
 #include "music/just_intonation.h"
 #include "music/pan_shape.h"
@@ -325,11 +326,11 @@ struct Harm {
       state = Catching;
       t0 = n;
       const int s = grab(
-          std::max(n - span(), periods.held_since() - (int64_t)(0.02f * fs)), n,
+          std::max(n - span(), periods.held_since() - (int64_t)(0.02f * fs)),
           0.03f);
       if (s >= 0) give(s);
     } else if (n - periods.last_held() < (int64_t)(0.3f * fs)) {
-      const int s = grab(periods.last_held() - span(), n, 0.04f);
+      const int s = grab(periods.last_held() - span(), 0.04f);
       if (s >= 0) {
         give(s);
         state = Ringing;
@@ -439,103 +440,23 @@ struct Harm {
     const bool ended =
         !periods.is_held() && n - periods.last_held() > (int64_t)(0.03f * fs);
     if (n - t0 < span() && !ended) return;
-    int s = grab(std::min(t0, n - span()), n, 0.045f);
+    int s = grab(std::min(t0, n - span()), 0.045f);
     if (s < 0 && pressedLive)
-      s = grab(t0 - span(), n,
+      s = grab(t0 - span(),
                0.02f); /* pressed on a vowel: something must ring. Waiting for
                           one: a blip does not count */
     if (s >= 0) give(s);
     state = (s >= 0 || curSlot >= 0) ? Ringing : Armed;
   }
-  // Copy the longest clean run of periods between a and b into a free slot.
-  // Strict first, then more forgiving, so a steady vowel is taken clean and a
-  // rough one is still taken.
-  int grab(int64_t a, int64_t b, float need) {
-    a = std::max(
-        {a, n - multivoicer::AudioHistory::kSamples + 4096, (int64_t)1});
-    static const float Q[6] = {0.95f, 0.92f, 0.88f, 0.82f, 0.74f, 0.62f},
-                       D[6] = {0.03f, 0.035f, 0.045f, 0.06f, 0.08f, 0.12f};
-    const int64_t lo =
-        std::max<int64_t>(2, periods.count() - PeriodTracker::kPeriods + 2);
-    int64_t bh = -1, bl = 0, bs = 0;
-    for (int q = 0; q < 6; q++) {
-      const int64_t want =
-          (int64_t)(q < 3 ? std::max(need * fs, 0.45f * (b - a)) : need * fs);
-      bs = 0;
-      int64_t i = periods.count() - 1;
-      while (i > lo && periods.period(i).sample +
-                               (int64_t)(1.8f * periods.period(i).length) + 4 >=
-                           n)
-        i--;
-      while (i > lo && periods.period(i).sample >= a) {
-        auto ok = [&](int64_t k) {
-          const PeriodTracker::Period &m = periods.period(k),
-                                      &w = periods.period(k - 1);
-          return k > lo && m.voiced && w.voiced && m.sample >= a &&
-                 m.similarity > Q[q] &&
-                 std::fabs(m.length / w.length - 1) < D[q] &&
-                 m.rms > (q < 4 ? 0.12f : 0.07f) * pitch.level();
-        };
-        if (!ok(i)) {
-          i--;
-          continue;
-        }
-        int64_t j = i;
-        while (ok(j) && i - j < multivoicer::Vowel::kMaxPeriods - 1) j--;
-        const int64_t d = periods.period(i).sample - periods.period(j).sample;
-        if (d > bs) {
-          bs = d;
-          bh = i;
-          bl = j;
-        }
-        i = j - 1;
-      }
-      if (bs >= want && bh - bl >= 4) break;
-      bh = -1;
-    }
-    if (bh < 0) return -1;
-    float mx = 0;
-    for (int64_t k = bl; k <= bh; k++) mx = std::max(mx, periods.period(k).rms);
-    while (bh - bl > 5 && periods.period(bh).rms < 0.35f * mx) bh--;
-    while (bh - bl > 5 && periods.period(bl).rms < 0.35f * mx) bl++;
-    if (bh - bl > 12) {
-      bh--;
-      bl++;
-    }
+  // Catches a vowel sung since `begin` in a free slot. Returns the slot, or -1.
+  int grab(int64_t begin, float min_seconds) {
+    const auto run = multivoicer::FindVowel(periods, history, pitch.level(), fs,
+                                            begin, min_seconds);
+    if (!run) return -1;
     const int s = freeSlot();
-    multivoicer::Vowel& S = sl[s];
-    const int64_t base = periods.period(bl).sample -
-                         (int64_t)(1.8f * periods.period(bl).length) - 8,
-                  end = periods.period(bh).sample +
-                        (int64_t)(1.8f * periods.period(bh).length) + 8;
-    S.num_samples =
-        (int)std::min<int64_t>(end - base, multivoicer::Vowel::kMaxSamples);
-    float tot = 0;
-    int c = 0;
-    float tmp[multivoicer::Vowel::kMaxPeriods];
-    for (int64_t k = bl; k <= bh && c < multivoicer::Vowel::kMaxPeriods; k++) {
-      const PeriodTracker::Period& m = periods.period(k);
-      const float at = (float)(m.place - base);
-      if (at + 1.8f * m.length + 4 > S.num_samples) break;
-      S.place[c] = at;
-      S.length[c] = m.length;
-      S.gain[c] = m.rms;
-      tot += m.rms;
-      tmp[c] = m.length;
-      c++;
-    }
-    if (c < 4) return -1;
-    S.num_periods = c;
-    std::nth_element(tmp, tmp + c / 2, tmp + c);
-    const float med = tmp[c / 2],
-                tgt = std::max(tot / c, 0.35f * pitch.level());
-    for (int k = 0; k < c; k++) {
-      S.gain[k] = tgt / std::max(S.gain[k], 1e-6f);
-      S.pitch_offset[k] =
-          std::clamp(std::log2(med / S.length[k]), -0.06f, 0.06f);
-    }
-    for (int k = 0; k < S.num_samples; k++) S.samples[k] = history.At(base + k);
-    return s;
+    return multivoicer::CopyVowel(*run, periods, history, pitch.level(), sl[s])
+               ? s
+               : -1;
   }
   int freeSlot() {
     float e[NSL] = {0};

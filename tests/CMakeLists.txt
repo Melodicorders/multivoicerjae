@@ -32,6 +32,7 @@ add_library(release_flags STATIC
   ${source}/engine/pitch_line.cc
   ${source}/engine/voice.cc
   ${source}/engine/voice_group.cc
+  ${source}/engine/vowel_finder.cc
   ${source}/music/interval.cc
   ${source}/music/nearest_note.cc)
 target_include_directories(release_flags PUBLIC ${source} ${CMAKE_SOURCE_DIR})
@@ -62,6 +63,7 @@ add_executable(unit_tests
   ${source}/engine/random_test.cc
   ${source}/engine/voice_group_test.cc
   ${source}/engine/voice_test.cc
+  ${source}/engine/vowel_finder_test.cc
   ${source}/music/interval_test.cc
   ${source}/music/just_intonation_test.cc
   ${source}/music/nearest_note_test.cc

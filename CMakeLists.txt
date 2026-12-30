@@ -63,6 +63,7 @@ dpf_add_plugin(Multivoicer
             source/engine/pitch_line.cc
             source/engine/voice.cc
             source/engine/voice_group.cc
+            source/engine/vowel_finder.cc
             source/music/interval.cc
             source/music/nearest_note.cc
   FILES_UI source/UI.cpp)
