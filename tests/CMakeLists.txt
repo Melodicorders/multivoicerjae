@@ -20,7 +20,9 @@ add_library(dsp_release_flags STATIC
   ${source}/dsp/drive.cc
   ${source}/dsp/effects_strip.cc
   ${source}/dsp/gate.cc
-  ${source}/dsp/reverb.cc)
+  ${source}/dsp/reverb.cc
+  ${source}/song/song_memory.cc
+  ${source}/song/song_memory_file.cc)
 target_include_directories(dsp_release_flags PUBLIC ${source} ${CMAKE_SOURCE_DIR})
 target_compile_definitions(dsp_release_flags PUBLIC _USE_MATH_DEFINES)
 target_compile_options(dsp_release_flags PRIVATE

@@ -1,405 +1,220 @@
-#pragma once
-// Song memory. Every setting is a function of song time: a base value, then
-// changes, each holding from its time until the next. Contract: INTERFACES.md,
-// S. A pass is what lies between begin() and end(), or the next begin(), which
-// ends it at the last place that run() or turn() named: before a jump or a
-// punch, call run(t) or end(t) with the place where the old pass stops. While a
-// recording runs, a setting that was turned hides its old changes from there
-// on. Nobody knows yet how far the pass will go, so they are only parked: end()
-// drops those it overran and brings back the rest. turn() outside a recording
-// needs no begin(). Time never makes a change by itself, so run() may come as
-// seldom as one likes. The audio thread only ever try-locks m. The main thread
-// holds it for copyTo(), a memcpy, and packs the copy. 1 MB: never put one on
-// the stack.
-#include <algorithm>
-#include <cmath>
-#include <cstdint>
-#include <cstring>
-#include <memory>
+// Copyright 2026 Jae
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#ifndef MULTIVOICER_SONG_SONG_MEMORY_H_
+#define MULTIVOICER_SONG_SONG_MEMORY_H_
+
 #include <mutex>
 #include <vector>
-template <int N, int MAXC = 65536>
-struct SongTrack {
-  static constexpr int most = MAXC;
-  static constexpr int MAXR = 1024;
-  static constexpr double NEVER = 1e12, EDGE = 1e7, RIDE = .25, MERGE = .005;
-  struct C {
-    double t;
-    float x;
-  };
-  struct R {
-    double a, b;
-  };
-  std::mutex m;
-  C e[MAXC];
-  int off[N + 1] = {};
-  float b[N] = {};
-  bool own[N] = {};  // e: setting k's changes lie at off[k]..off[k+1], in order
-                     // of time. b: base values. own: left to the host
-  R r[MAXR];
-  int nr = 0;  // what was recorded, [a, b): the end of a take is not part of
-               // it. Never touching
-  bool rec = false;
-  double a = 0,
-         head = 0;  // the pass: recording, its start, and how far it has come
-  double t0[N];
-  int hid[N] = {};
-  float was[N] = {};
-  bool full[N] = {};  // of the pass: when k was first turned; how many of its
-                      // changes, the last ones, are parked; if there was no
-                      // room, the value that was overwritten instead
-  mutable double n0 = 1, n1 = 0;
-  mutable int mv =
-      -1;  // what next() said last: n1, and it holds for any t from n0 on; what
-           // moves() said. Asked every block, and a song has few changes
-  SongTrack() {
-    std::memset((void*)e, 0, sizeof e);
-    std::memset(
-        (void*)r, 0,
-        sizeof r); /* claims the pages here rather than on the audio thread */
-    std::fill(t0, t0 + N, NEVER);
-  }
-  void clear() {
-    rec = false;
-    nr = 0;
-    std::fill(off, off + N + 1, 0);
-    std::fill(own, own + N, false);
-    forget();
-  }  // the pass is forgotten with the rest; the base stays until base()
-  void base(const float* v) {
-    if (!nr && !rec) std::memcpy(b, v, sizeof b);
-  }
-  bool active() const { return nr > 0; }
-  int changes(int k) const { return off[k + 1] - hid[k] - off[k]; }
-  int changes() const {
-    int n = 0;
-    for (int k = 0; k < N; k++) n += changes(k);
-    return n;
-  }
-  int moves() const {
-    if (mv < 0) {
-      mv = 0;
-      for (int k = 0; k < N; k++)
-        for (int i = off[k]; i < off[k + 1] - hid[k]; i++)
-          mv += i == off[k] || !near(i);
-    }
-    return mv;
-  }  // a ride counts as one
-  void host(int k, bool on) { own[k] = on; }
-  bool host(int k) const { return own[k]; }
-  float at(double t, int k) const {
-    const int i = past(k, t);
-    return i > off[k] ? e[i - 1].x : b[k];
-  }
-  void at(double t, float* x) const {
-    for (int k = 0; k < N; k++) x[k] = at(t, k);
-  }
-  double next(double t) const {
-    if (t >= n0 && t < n1) return n1;
-    double q = NEVER;
-    for (int k = 0; k < N; k++) {
-      const int i = past(k, t);
-      if (i < off[k + 1] - hid[k]) q = std::min(q, e[i].t);
-    }
-    n0 = t;
-    n1 = q;
-    return q;
-  }
-  // ---- the pass
-  void begin(double t, bool recording) {
-    end(head);
-    a = head = when(t);
-    rec = recording;
-  }
-  void run(double t) {
-    if (rec) head = std::max(head, when(t));
-  }
-  void turn(double t, int k, float x) {
-    if (odd(t) || odd(x)) return;
-    n1 = -NEVER;
-    mv = -1;
-    t = when(t);
-    if (!rec) {
-      if (nr) replace(t, k, x);
-      return;
-    }
-    t = std::max(t, a);
-    head = std::max(head, t);
-    int v = off[k + 1] - hid[k];
-    if (t0[k] == NEVER) {
-      v = int(std::lower_bound(e + off[k], e + v, t,
-                               [](const C& c, double t) { return c.t < t; }) -
-              e);
-      float& last = v > off[k] ? e[v - 1].x : b[k];
-      t0[k] = t;
-      hid[k] = off[k + 1] - v;
-      if (off[N] + 2 > MAXC) {
-        full[k] = true;
-        was[k] = last;
-        last = x;
-        return;
-      }
-      const float old = last;
-      fit(k, v, 0, 2);
-      e[v] = {t, x};
-      e[v + 1] = {-NEVER, old};
-      hid[k]++;
-      return;
-    }  // the second is parked: the value to go back to, and the room for it
-    C* l = v > off[k] ? &e[v - 1] : nullptr;
-    if (l && t - l->t < MERGE) {
-      l->x = x;
-      return;
-    }
-    if (hid[k] > 1 && e[v + 1].t <= t) {
-      e[v] = {t, x};
-      hid[k]--;
-      return;
-    }  // overran a parked one: the pass can no longer end before it
-    if (off[N] < MAXC && !full[k]) {
-      fit(k, v, 0, 1);
-      e[v] = {t, x};
-      return;
-    }
-    (l ? l->x : b[k]) = x;
-  }
-  void end(double t) {
-    if (!rec) return;
-    rec = false;
-    const double z = std::max(head, when(t));
-    int i = 0;
-    while (i < nr && r[i].b <= z) i++;
-    const double c =
-        z <= a ? z
-        : i < nr
-            ? std::max(z, r[i].a)
-            : NEVER; /* a pass of no length: all goes on as it was, at once */
-    int s = 0, w = 0;
-    auto keep = [&](int p, int q) {
-      if (p != w) std::memmove((void*)(e + w), e + p, (q - p) * sizeof(C));
-      w += q - p;
-    };
-    for (int k = 0; k < N; k++) {
-      const int f = off[k + 1];
-      int v = f - hid[k];
-      off[k] = w;
-      bool turned = t0[k] != NEVER;
-      if (full[k]) {
-        int j = v;
-        while (j > s && e[j - 1].t >= t0[k]) j--;
-        if (j < v || c < NEVER) (j > s ? e[j - 1].x : b[k]) = was[k];
-        turned = j < v || c == NEVER;
-      }  // nothing of it was stored and the song goes on at c: then all stays
-      // as it was
-      if (turned) {
-        int o = v;
-        while (o < f && e[o].t <= c) o++;
-        while (v > s && e[v - 1].t >= c) v--;
-        keep(s, v);
-        if (c < NEVER) {
-          const C q = e[o - 1];
-          if (q.t == c || q.x != (w > off[k] ? e[w - 1].x : b[k]))
-            e[w++] = {c, q.x};
-          keep(o, f);
-        }
-      } else
-        keep(s, f);
-      s = f;
-    }
-    off[N] = w;
-    forget();
-    if (z > a) join(a, z);
-  }
-  // ---- the project file
-  void copyTo(SongTrack& o) const {
-    o.forget();
-    std::memcpy((void*)o.e, e, off[N] * sizeof(C));
-    std::memcpy(o.off, off, sizeof off);
-    std::memcpy(o.b, b, sizeof b);
-    std::memcpy(o.own, own, sizeof own);
-    std::memcpy((void*)o.r, r, nr * sizeof(R));
-    o.nr = nr;
-    o.rec = rec;
-    o.a = a;
-    o.head = head;
-    std::memcpy(o.t0, t0, sizeof t0);
-    std::memcpy(o.hid, hid, sizeof hid);
-    std::memcpy(o.was, was, sizeof was);
-    std::memcpy(o.full, full, sizeof full);
-  }
-  // "MVS1", settings, stretches, changes; per setting its base, how many
-  // changes, left to the host; the stretches; the changes. A recording under
-  // way is written as if it ended here
-  std::vector<uint8_t> pack() const {
-    if (rec) {
-      auto c = std::make_unique<SongTrack>();
-      copyTo(*c);
-      c->end(head);
-      return c->pack();
-    }
-    std::vector<uint8_t> o;
-    o.reserve(16 + 9 * N + 16 * nr + 12 * off[N]);
-    auto put = [&](const void* p, size_t z) {
-      const uint8_t* q = (const uint8_t*)p;
-      o.insert(o.end(), q, q + z);
-    };
-    const int32_t h[3] = {N, nr, off[N]};
-    put("MVS1", 4);
-    put(h, 12);
-    for (int k = 0; k < N; k++) {
-      const int32_t n = changes(k);
-      put(&b[k], 4);
-      put(&n, 4);
-      o.push_back(own[k]);
-    }
-    put(r, 16 * nr);
-    for (int i = 0; i < off[N]; i++) {
-      put(&e[i].t, 8);
-      put(&e[i].x, 4);
-    }
-    return o;
-  }
-  // A project file is outside data: every size, time and value is checked, and
-  // anything odd leaves the track empty and the base as it was. A value out of
-  // range is clamped, so that a range that changes one day does not cost a
-  // song. Settings the file does not know yet keep the base
-  bool unpack(const uint8_t* p, size_t z, const float* lo, const float* hi) {
-    clear();
-    int32_t h[3];
-    if (z < 16 || std::memcmp(p, "MVS1", 4)) return false;
-    std::memcpy(h, p + 4, 12);
-    if (h[0] < 1 || h[0] > N || h[1] < 0 || h[1] > MAXR || h[2] < 0 ||
-        h[2] > MAXC || (h[2] && !h[1]) ||
-        z != 16 + 9 * (size_t)h[0] + 16 * (size_t)h[1] + 12 * (size_t)h[2])
-      return false;
-    p += 16;
-    float nb[N];
-    int n = 0;
-    auto fail = [&] {
-      clear();
-      return false;
-    };
-    auto sit = [&](int k, float x) { return std::clamp(x, lo[k], hi[k]); };
-    for (int k = 0; k < h[0]; k++, p += 9) {
-      int32_t c;
-      std::memcpy(&nb[k], p, 4);
-      std::memcpy(&c, p + 4, 4);
-      if (odd(nb[k]) || c < 0 || c > h[2] - n || p[8] > 1) return fail();
-      nb[k] = sit(k, nb[k]);
-      own[k] = p[8];
-      n += c;
-      off[k + 1] = n;
-    }
-    if (n != h[2]) return fail();
-    for (int k = h[0]; k < N; k++) off[k + 1] = n;
-    for (int i = 0; i < h[1]; i++, p += 16) {
-      std::memcpy((void*)&r[i], p, 16);
-      if (odd(r[i].a) || odd(r[i].b) || r[i].a < -EDGE || r[i].b > EDGE ||
-          r[i].a >= r[i].b || (i && r[i].a <= r[i - 1].b))
-        return fail();
-    }
-    for (int k = 0; k < h[0]; k++)
-      for (int i = off[k]; i < off[k + 1]; i++, p += 12) {
-        C c;
-        std::memcpy(&c.t, p, 8);
-        std::memcpy(&c.x, p + 8, 4);
-        if (odd(c.t) || odd(c.x) || c.t < (i > off[k] ? e[i - 1].t : -EDGE) ||
-            c.t > EDGE)
-          return fail();
-        c.x = sit(k, c.x);
-        e[i] = c;
-      }
-    std::memcpy(b, nb, 4 * h[0]);
-    nr = h[1];
-    return true;
-  }
-  // ---- inside
-  static bool odd(double x) {
-    uint64_t u;
-    std::memcpy(&u, &x, 8);
-    return (u & 0x7FF0000000000000ull) == 0x7FF0000000000000ull;
-  }  // by its bits: -ffast-math believes there is no such thing
-  double when(double t) const {
-    return odd(t) ? head : std::clamp(t, -EDGE, EDGE);
-  }
-  bool near(int i) const {
-    return e[i].t - e[i - 1].t < RIDE;
-  }  // change i and the one before it belong to one ride
-  void forget() {
-    n1 = -NEVER;
-    mv = -1;
-    std::fill(t0, t0 + N, NEVER);
-    std::fill(hid, hid + N, 0);
-    std::fill(full, full + N, false);
-  }
-  int past(int k, double t) const {
-    return int(std::upper_bound(e + off[k], e + off[k + 1] - hid[k], t,
-                                [](double t, const C& c) { return t < c.t; }) -
-               e);
-  }  // the first change after t
-  void fit(int k, int i, int have, int need) {
-    if (have == need) return;
-    std::memmove((void*)(e + i + need), e + i + have,
-                 (off[N] - i - have) * sizeof(C));
-    for (int j = k + 1; j <= N; j++) off[j] += need - have;
-  }
-  // turned while playing: x holds from the last change to the next. e[p..q) is
-  // that change, or the whole ride if t lies between its first and its last;
-  // later than its last, the ride stays. Where nothing was recorded, only as
-  // far as nothing was
-  void replace(double t, int k, float x) {
-    const int s = off[k], f = off[k + 1], i = past(k, t);
-    int p = i, q = i;
-    if (i > s) {
-      p--;
-      if ((q < f && near(q)) || e[p].t == t) {
-        while (p > s && near(p)) p--;
-        while (q < f && near(q)) q++;
-      }
-    }
-    double from = i > s ? e[p].t : -NEVER;
-    int j = 0;
-    while (j < nr && r[j].b <= t) j++;
-    const bool in = j < nr && r[j].a <= t;
-    const double g = in || !j ? -NEVER : r[j - 1].b,
-                 c = in || j == nr ? NEVER : r[j].a;
-    if (from < g) {
-      from = g;
-      while (p < q && e[p].t < g) p++;
-    }
-    while (q > p && e[q - 1].t >= c) q--;
-    const float old = q > s ? e[q - 1].x : b[k];
-    const bool back = c < NEVER && (q == f || e[q].t > c) && old != x;
-    const int need = (from > -NEVER) + back;
-    if (off[N] - (q - p) + need > MAXC) {
-      (i > s ? e[i - 1].x : b[k]) = x;
-      return;
-    }
-    fit(k, p, q - p, need);
-    if (from > -NEVER)
-      e[p++] = {from, x};
-    else
-      b[k] = x;
-    if (back) e[p] = {c, old};
-  }
-  void join(double a, double b) {
-    int i = 0, j;
-    while (i < nr && r[i].b < a) i++;
-    for (j = i; j < nr && r[j].a <= b; j++) {
-      a = std::min(a, r[j].a);
-      b = std::max(b, r[j].b);
-    }
-    if (i == j && nr == MAXR) {
-      int g = 1;
-      for (int q = 2; q < nr; q++)
-        if (r[q].a - r[q - 1].b < r[g].a - r[g - 1].b) g = q;
-      r[g - 1].b = r[g].b;
-      std::memmove((void*)(r + g), r + g + 1, (nr - g - 1) * sizeof(R));
-      nr--;
-      return join(a, b);
-    }  // no room: the two closest count as one
-    std::memmove((void*)(r + i + 1), r + j, (nr - j) * sizeof(R));
-    nr += 1 + i - j;
-    r[i] = {a, b};
-  }
+
+namespace multivoicer {
+
+// From `time` on, a setting has this value.
+struct SongChange {
+  double time;
+  float value;
 };
+
+// A part of the song that was recorded: from `begin` up to, not including,
+// `end`.
+struct SongStretch {
+  double begin;
+  double end;
+};
+
+// What a project file keeps of a SongMemory.
+struct SongContents {
+  struct Setting {
+    float base;
+    bool left_to_host;
+    int num_changes;
+  };
+
+  std::vector<Setting> settings;
+  std::vector<SongStretch> stretches;  // in order, never touching
+  std::vector<SongChange> changes;     // by setting, then by time
+};
+
+// Remembers every setting as a function of song time: a base value, then
+// changes, each holding until the next. Times are seconds in the song, settings
+// are numbered from 0.
+//
+// A pass is one run of the playhead without a jump, from BeginPass() to
+// EndPass(). In a pass that records, a setting that is turned hides its old
+// changes from there on. EndPass() drops those that the pass ran over and
+// brings back the rest. Outside a recording, Turn() replaces what was recorded
+// at that place and needs no pass.
+//
+// Time makes no changes by itself, so MoveTo() may be called as seldom as one
+// likes. But before a jump or a punch, say where the old pass stops, with
+// MoveTo() or EndPass().
+//
+// Nothing here locks mutex(); the callers do. The audio thread may only try to.
+// The main thread holds it for CopyTo(), which is short, and works on the copy.
+// Only the constructor and Contents() allocate memory.
+class SongMemory {
+ public:
+  static constexpr int kDefaultCapacity = 65536;  // changes; they take 1 MB
+  static constexpr int kMaxStretches = 1024;
+  static constexpr double kNever = 1e12;        // s, later than any change
+  static constexpr double kFurthestTime = 1e7;  // s, before and after 0
+
+  explicit SongMemory(int num_settings, int capacity = kDefaultCapacity);
+
+  std::mutex& mutex() { return mutex_; }
+  int num_settings() const { return num_settings_; }
+  int capacity() const { return capacity_; }
+
+  // Forgets everything but the base values, also the pass.
+  void Clear();
+  // Sets all base values, unless something was recorded or is being recorded.
+  void SetBase(const float* values);
+
+  // Returns whether anything was recorded.
+  bool IsActive() const { return num_stretches_ > 0; }
+  // Count the changes of one setting or of all, without the hidden ones.
+  int NumChanges(int setting) const;
+  int NumChanges() const;
+  // Counts the changes of all settings as a user sees them: a ride, changes in
+  // quick succession, is one.
+  int NumMoves() const;
+
+  // A mark for the caller: this setting follows the host's automation. The
+  // values here do not depend on it.
+  void LeaveToHost(int setting, bool leave) { left_to_host_[setting] = leave; }
+  bool IsLeftToHost(int setting) const { return left_to_host_[setting]; }
+
+  float ValueAt(double time, int setting) const;
+  // Writes the values of all settings.
+  void ValuesAt(double time, float* values) const;
+  // Returns when the first change of any setting after `time` is, or kNever.
+  double NextChange(double time) const;
+
+  // Begins a pass. One that still records ends at the furthest place that
+  // MoveTo() or Turn() named.
+  void BeginPass(double time, bool recording);
+  // Tells how far the pass has come. Only matters while recording.
+  void MoveTo(double time);
+  // Gives a setting a new value. While recording it holds until the setting is
+  // turned again or the pass ends. Otherwise it replaces the change, or the
+  // whole ride, that holds at `time`; where nothing was recorded, only as far
+  // as nothing was. Ignores times and values that are not finite. If the memory
+  // is full, the value that holds at `time` is overwritten instead.
+  void Turn(double time, int setting, float value);
+  // Ends a recording. What was recorded before goes on from there, or, if the
+  // pass ends where nothing was, from the next recorded stretch.
+  void EndPass(double time);
+
+  bool IsRecording() const { return recording_; }
+  // Returns how far a recording has come.
+  double head() const { return head_; }
+
+  // Copies all but the mutex to a memory of the same size.
+  void CopyTo(SongMemory& other) const;
+
+  // Returns what to save. A recording under way is given as if it ended here.
+  SongContents Contents() const;
+  // Replaces everything. The contents must be in order and fit. Settings that
+  // they do not have keep their base value.
+  void Restore(const SongContents& contents);
+
+ private:
+  // What the pass has done to a setting.
+  struct PassEdit {
+    double first_turn = kNever;
+    // The last so many changes of the setting are hidden. Nobody knows yet how
+    // far the pass will go, so they are only parked. The first of them holds
+    // the value to go back to, and keeps the room for it.
+    int num_parked = 0;
+    // If there was no room to park: the value that was overwritten instead.
+    bool overflowed = false;
+    float overwritten = 0;
+  };
+
+  // Changes begin up to, not including, end.
+  struct Range {
+    int begin;
+    int end;
+  };
+
+  // Returns the changes of a setting that are not parked.
+  Range VisibleChanges(int setting) const;
+  // Returns the first visible change after `time`, or the end of them.
+  int FirstChangeAfter(double time, int setting) const;
+  // Returns the value that holds just before a change of a setting, or before
+  // the end of its changes, which start at `begin`.
+  float& ValueBefore(int change, int begin, int setting);
+  // Returns whether a change and the one before it belong to one ride.
+  bool ContinuesRide(int change) const;
+  // Returns the change that holds at `time`, or the whole ride if `time` lies
+  // within one, from its first change to its last. Empty before all changes.
+  Range ChangesToReplace(double time, int setting) const;
+  // Returns the place around `time` where nothing was recorded, or all time if
+  // `time` was recorded.
+  SongStretch GapAround(double time) const;
+
+  // Turns a setting while recording.
+  void Record(double time, int setting, float value);
+  // Does so for the first time in the pass, which parks the changes from `time`
+  // on.
+  void RecordFirstTurn(double time, int setting, float value);
+  // Turns a setting outside a recording.
+  void Replace(double time, int setting, float value);
+
+  // Returns where the old changes go on after a recording that ends at `end`.
+  double ResumeTime(double end) const;
+  // Gives an overflowed setting back the value that the pass overwrote, unless
+  // that is all there is of the pass and no old changes go on after it.
+  // `visible` are its changes that are not parked. Returns whether the pass
+  // stored any of them.
+  bool RestoreOverwritten(int setting, Range visible, double resume);
+  // Rewrites a setting's `changes`, parked ones included, as they are after the
+  // pass, to `write` and up. Returns the end of what it wrote.
+  int FinishSetting(int setting, Range changes, int write, double resume);
+  // Moves changes down to `write`. Returns the end of where they are now.
+  int MoveDown(Range changes, int write);
+  // Makes `new_count` places out of `old_count` ones at `change`, by moving
+  // all that comes after them.
+  void Resize(int setting, int change, int old_count, int new_count);
+  // Remembers what was recorded, as one with the stretches that it touches.
+  void AddStretch(double begin, double end);
+  // Makes room for a stretch: the two closest count as one from now on.
+  void JoinClosestStretches();
+
+  // Returns a time as it is stored; the head for one that is not finite.
+  double ClampTime(double time) const;
+  void ForgetPass();
+  // Forgets the latest answers, below. For whatever adds or hides changes.
+  void ForgetAnswers();
+
+  // Returns how many places are taken, by parked changes too.
+  int NumStored() const { return offsets_[num_settings_]; }
+
+  const int num_settings_;
+  const int capacity_;
+  std::mutex mutex_;
+
+  std::vector<SongChange> changes_;  // by setting, then by time
+  // The changes of setting k are offsets_[k] up to offsets_[k + 1].
+  std::vector<int> offsets_;
+  std::vector<float> base_;
+  std::vector<bool> left_to_host_;
+  std::vector<SongStretch> stretches_;  // in order, never touching
+  int num_stretches_ = 0;
+
+  bool recording_ = false;
+  double pass_begin_ = 0;
+  double head_ = 0;
+  std::vector<PassEdit> edits_;
+
+  // The latest answers of NextChange() and NumMoves(), which are asked in every
+  // block while a song has few changes. The first holds from answer_begin_ up
+  // to next_change_. -kNever and -1: not known.
+  mutable double answer_begin_ = 0;
+  mutable double next_change_ = -kNever;
+  mutable int num_moves_ = -1;
+};
+
+}  // namespace multivoicer
+
+#endif  // MULTIVOICER_SONG_SONG_MEMORY_H_

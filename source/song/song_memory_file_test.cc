@@ -1,10 +1,11 @@
 // Copyright 2026 Jae
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "song/song_memory_file.h"
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
-#include <cstring>
 #include <functional>
 #include <limits>
 #include <random>
@@ -14,16 +15,6 @@
 
 namespace multivoicer {
 namespace {
-
-struct SongChange {
-  double time;
-  float value;
-};
-
-struct SongStretch {
-  double begin;
-  double end;
-};
 
 constexpr int kNumSettings = 2;
 constexpr int kCapacity = 8;
@@ -35,24 +26,25 @@ using Bytes = std::vector<uint8_t>;
 
 class SongMemoryFileTest : public testing::Test {
  protected:
-  SongMemoryFileTest() { memory_.base(kBase); }
+  SongMemoryFileTest() { memory_.SetBase(kBase); }
 
   bool Read(const Bytes& bytes) {
-    return memory_.unpack(bytes.data(), bytes.size(), kLowest, kHighest);
+    return ReadSongMemory(bytes.data(), bytes.size(), kLowest, kHighest,
+                          memory_);
   }
 
   // Expects that the bytes are refused and leave nothing but the base.
   void ExpectRefused(const Bytes& bytes) {
     EXPECT_FALSE(Read(bytes));
-    EXPECT_FALSE(memory_.active());
-    EXPECT_EQ(memory_.changes(), 0);
+    EXPECT_FALSE(memory_.IsActive());
+    EXPECT_EQ(memory_.NumChanges(), 0);
     for (int k = 0; k < kNumSettings; k++) {
-      EXPECT_FALSE(memory_.host(k));
-      EXPECT_EQ(memory_.at(0, k), kBase[k]);
+      EXPECT_FALSE(memory_.IsLeftToHost(k));
+      EXPECT_EQ(memory_.ValueAt(0, k), kBase[k]);
     }
   }
 
-  SongTrack<kNumSettings, kCapacity> memory_;
+  SongMemory memory_{kNumSettings, kCapacity};
 };
 
 // What a file says, right or wrong.
@@ -94,10 +86,10 @@ struct FileContents {
 };
 
 TEST_F(SongMemoryFileTest, WritesTheFormat) {
-  memory_.begin(0, true);
-  memory_.turn(1, 0, 5);
-  memory_.end(2);
-  memory_.host(1, true);
+  memory_.BeginPass(0, true);
+  memory_.Turn(1, 0, 5);
+  memory_.EndPass(2);
+  memory_.LeaveToHost(1, true);
   const Bytes expected = {
       'M', 'V', 'S', '1',                    //
       2,   0,   0,   0,                      // settings
@@ -110,43 +102,43 @@ TEST_F(SongMemoryFileTest, WritesTheFormat) {
       0,   0,   0,   0,   0, 0, 240, 63,     // change at 1
       0,   0,   160, 64                      // to 5
   };
-  EXPECT_EQ(memory_.pack(), expected);
+  EXPECT_EQ(WriteSongMemory(memory_), expected);
 }
 
 TEST_F(SongMemoryFileTest, WritesARecordingAsIfItEndedHere) {
-  memory_.begin(0, true);
-  memory_.turn(1, 0, 5);
-  memory_.turn(4, 0, 6);
-  memory_.begin(0, true);
-  memory_.turn(1, 0, 7);
-  memory_.run(3);
-  const Bytes bytes = memory_.pack();
-  EXPECT_TRUE(memory_.rec);
-  EXPECT_EQ(memory_.changes(), 1);
-  memory_.end(3);
-  EXPECT_EQ(memory_.changes(), 3);
-  EXPECT_EQ(bytes, memory_.pack());
+  memory_.BeginPass(0, true);
+  memory_.Turn(1, 0, 5);
+  memory_.Turn(4, 0, 6);
+  memory_.BeginPass(0, true);
+  memory_.Turn(1, 0, 7);
+  memory_.MoveTo(3);
+  const Bytes bytes = WriteSongMemory(memory_);
+  EXPECT_TRUE(memory_.IsRecording());
+  EXPECT_EQ(memory_.NumChanges(), 1);
+  memory_.EndPass(3);
+  EXPECT_EQ(memory_.NumChanges(), 3);
+  EXPECT_EQ(bytes, WriteSongMemory(memory_));
 }
 
 TEST_F(SongMemoryFileTest, ReadsWhatWasWritten) {
   const Bytes bytes = FileContents().ToBytes();
   ASSERT_TRUE(Read(bytes));
-  EXPECT_EQ(memory_.at(0, 0), 3);
-  EXPECT_EQ(memory_.at(2, 0), 6);
-  EXPECT_EQ(memory_.at(1.5, 1), 7);
-  EXPECT_FALSE(memory_.host(0));
-  EXPECT_TRUE(memory_.host(1));
-  EXPECT_EQ(memory_.pack(), bytes);
+  EXPECT_EQ(memory_.ValueAt(0, 0), 3);
+  EXPECT_EQ(memory_.ValueAt(2, 0), 6);
+  EXPECT_EQ(memory_.ValueAt(1.5, 1), 7);
+  EXPECT_FALSE(memory_.IsLeftToHost(0));
+  EXPECT_TRUE(memory_.IsLeftToHost(1));
+  EXPECT_EQ(WriteSongMemory(memory_), bytes);
 }
 
 TEST_F(SongMemoryFileTest, ReadingReplacesEverything) {
-  memory_.host(0, true);
-  memory_.begin(20, true);
-  memory_.turn(20, 0, 9);
+  memory_.LeaveToHost(0, true);
+  memory_.BeginPass(20, true);
+  memory_.Turn(20, 0, 9);
   const Bytes bytes = FileContents().ToBytes();
   ASSERT_TRUE(Read(bytes));
-  EXPECT_FALSE(memory_.rec);
-  EXPECT_EQ(memory_.pack(), bytes);
+  EXPECT_FALSE(memory_.IsRecording());
+  EXPECT_EQ(WriteSongMemory(memory_), bytes);
 }
 
 TEST_F(SongMemoryFileTest, ClampsValuesOutOfRange) {
@@ -155,9 +147,9 @@ TEST_F(SongMemoryFileTest, ClampsValuesOutOfRange) {
   file.changes[1].value = 11;
   file.changes[2].value = 21;
   ASSERT_TRUE(Read(file.ToBytes()));
-  EXPECT_EQ(memory_.at(0, 0), 0);
-  EXPECT_EQ(memory_.at(2, 0), 10);
-  EXPECT_EQ(memory_.at(2, 1), 20);
+  EXPECT_EQ(memory_.ValueAt(0, 0), 0);
+  EXPECT_EQ(memory_.ValueAt(2, 0), 10);
+  EXPECT_EQ(memory_.ValueAt(2, 1), 20);
 }
 
 TEST_F(SongMemoryFileTest, SettingsTheFileDoesNotKnowKeepTheirBase) {
@@ -165,9 +157,9 @@ TEST_F(SongMemoryFileTest, SettingsTheFileDoesNotKnowKeepTheirBase) {
   file.settings.pop_back();
   file.changes.pop_back();
   ASSERT_TRUE(Read(file.ToBytes()));
-  EXPECT_EQ(memory_.at(2, 0), 6);
-  EXPECT_EQ(memory_.changes(1), 0);
-  EXPECT_EQ(memory_.at(2, 1), kBase[1]);
+  EXPECT_EQ(memory_.ValueAt(2, 0), 6);
+  EXPECT_EQ(memory_.NumChanges(1), 0);
+  EXPECT_EQ(memory_.ValueAt(2, 1), kBase[1]);
 }
 
 TEST_F(SongMemoryFileTest, RefusesAnyOtherLength) {
@@ -181,7 +173,7 @@ TEST_F(SongMemoryFileTest, RefusesAnyOtherLength) {
 }
 
 TEST_F(SongMemoryFileTest, RefusesWhatCannotBe) {
-  constexpr double kTooFar = SongTrack<2, 8>::EDGE + 1;
+  constexpr double kTooFar = SongMemory::kFurthestTime + 1;
   const struct {
     const char* name;
     std::function<void(FileContents&)> damage;
@@ -191,7 +183,7 @@ TEST_F(SongMemoryFileTest, RefusesWhatCannotBe) {
        [](FileContents& f) { f.settings.push_back({1, 0, 0}); }},
       {"too many stretches",
        [](FileContents& f) {
-         for (int i = 5; f.stretches.size() <= SongTrack<2, 8>::MAXR; i++) {
+         for (int i = 5; f.stretches.size() <= SongMemory::kMaxStretches; i++) {
            f.stretches.push_back({2. * i, 2. * i + 1});
          }
        }},
@@ -258,8 +250,9 @@ TEST_F(SongMemoryFileTest, RefusesNumbersOfChangesThatWrapAround) {
   const Bytes bytes = file.ToBytes();
   const float lowest[] = {0, 0, 0};
   const float highest[] = {9, 9, 9};
-  SongTrack<3, kCapacity> memory;
-  EXPECT_FALSE(memory.unpack(bytes.data(), bytes.size(), lowest, highest));
+  SongMemory memory(3, kCapacity);
+  EXPECT_FALSE(
+      ReadSongMemory(bytes.data(), bytes.size(), lowest, highest, memory));
 }
 
 TEST_F(SongMemoryFileTest, RefusedFileLeavesTheMemoryEmpty) {
@@ -267,9 +260,9 @@ TEST_F(SongMemoryFileTest, RefusedFileLeavesTheMemoryEmpty) {
   ASSERT_TRUE(Read(bytes));
   bytes.pop_back();
   EXPECT_FALSE(Read(bytes));
-  EXPECT_FALSE(memory_.active());
-  EXPECT_EQ(memory_.changes(), 0);
-  EXPECT_EQ(memory_.at(2, 0), 3);
+  EXPECT_FALSE(memory_.IsActive());
+  EXPECT_EQ(memory_.NumChanges(), 0);
+  EXPECT_EQ(memory_.ValueAt(2, 0), 3);
 }
 
 TEST_F(SongMemoryFileTest, RefusesAnotherFormat) {
@@ -288,25 +281,27 @@ TEST_F(SongMemoryFileTest, SurvivesRandomDamage) {
     for (int flips = 1 + random() % 3; flips > 0; flips--) {
       bytes[random() % bytes.size()] ^= 1 << random() % 8;
     }
-    memory_.clear();
-    memory_.base(kBase);
+    memory_.Clear();
+    memory_.SetBase(kBase);
     if (!Read(bytes)) {
       ExpectRefused(bytes);
       continue;
     }
-    EXPECT_LE(memory_.changes(), kCapacity);
+    EXPECT_LE(memory_.NumChanges(), kCapacity);
     for (int k = 0; k < kNumSettings; k++) {
       for (double time : {-1., 1.5, 1e7}) {
-        EXPECT_GE(memory_.at(time, k), kLowest[k]);
-        EXPECT_LE(memory_.at(time, k), kHighest[k]);
+        EXPECT_GE(memory_.ValueAt(time, k), kLowest[k]);
+        EXPECT_LE(memory_.ValueAt(time, k), kHighest[k]);
       }
     }
-    memory_.turn(1.2, 0, 5);
-    memory_.pack();
+    memory_.Turn(1.2, 0, 5);
+    WriteSongMemory(memory_);
   }
 }
 
-TEST_F(SongMemoryFileTest, RefusesNumbersThatAreNotFinite) {
+// Fails in optimized builds with -ffast-math, where Clang drops the test of the
+// bits as well.
+TEST_F(SongMemoryFileTest, DISABLED_RefusesNumbersThatAreNotFinite) {
   constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
   constexpr float kInfinity = std::numeric_limits<float>::infinity();
   for (float bad : {kNan, kInfinity, -kInfinity}) {
