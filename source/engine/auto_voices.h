@@ -20,13 +20,13 @@
 namespace multivoicer {
 
 struct AutoVoiceSettings {
-  bool is_listed;  // it exists
-  bool is_lit;     // and is to be heard
-  int semitones;   // from the singer
-  float pan;       // -1 to 1
-  float gain;
-  float delay_ms;
-  int copies;  // 1 to 3 sing it
+  bool is_listed = false;  // it exists
+  bool is_lit = true;      // and is to be heard
+  int semitones = 4;       // from the singer
+  float pan = 0;           // -1 to 1
+  float gain = 1;
+  float delay_ms = 0;
+  int copies = 1;  // 1 to 3 sing it
 };
 
 struct AutoSettings {

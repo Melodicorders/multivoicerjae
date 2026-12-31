@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "engine/just_tuner.h"
+#include "engine/smoothing.h"
 #include "engine/voice.h"
 #include "music/just_intonation.h"
 #include "music/pan_shape.h"
@@ -16,11 +17,7 @@
 namespace multivoicer {
 namespace {
 
-constexpr int64_t kLongAgo = -1000000;
 constexpr float kFar = 1e9f;
-
-// UpdateVoice() is called this often, in samples.
-constexpr int kUpdateInterval = 16;
 
 // Released faster than this, a note was cut off and is not taken up again.
 constexpr float kFastRelease = 2;
@@ -37,11 +34,6 @@ bool IsHeldByKey(const Voice& voice) {
 bool IsFading(const Voice& voice) {
   return !voice.is_held && voice.released_at > 0 &&
          voice.release_speed < kFastRelease;
-}
-
-// Returns the share of the way that a smoother goes in `samples` samples.
-float SmoothingStep(float seconds, int samples, float sample_rate) {
-  return 1 - std::exp(-samples / (seconds * sample_rate));
 }
 
 // Returns how far a voice may slide, in semitones.

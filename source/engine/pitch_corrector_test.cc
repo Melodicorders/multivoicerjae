@@ -12,6 +12,7 @@
 #include "engine/audio_history.h"
 #include "engine/period_tracker.h"
 #include "engine/pitch_detector.h"
+#include "engine/smoothing.h"
 #include "music/just_intonation.h"
 
 namespace multivoicer {
@@ -76,7 +77,7 @@ class PitchCorrectorTest : public testing::Test {
     history_->Write(sample);
     detector_.Update(*history_);
     periods_->Update(*history_, detector_);
-    if (history_->end() % PitchCorrector::kUpdateInterval == 0) {
+    if (history_->end() % kUpdateInterval == 0) {
       corrector_.Update(settings_, triad_, reference_, detector_, *periods_,
                         history_->end());
     }

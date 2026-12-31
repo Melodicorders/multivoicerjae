@@ -23,15 +23,22 @@ add_library(release_flags STATIC
   ${source}/dsp/reverb.cc
   ${source}/engine/audio_history.cc
   ${source}/engine/auto_voices.cc
+  ${source}/engine/caught_pad.cc
   ${source}/engine/copy_leveler.cc
+  ${source}/engine/engine.cc
   ${source}/engine/grain_player.cc
   ${source}/engine/just_tuner.cc
+  ${source}/engine/layer.cc
+  ${source}/engine/pad_snapshot.cc
   ${source}/engine/period_tracker.cc
   ${source}/engine/pitch_corrector.cc
   ${source}/engine/pitch_detector.cc
   ${source}/engine/pitch_line.cc
+  ${source}/engine/pressed_keys.cc
+  ${source}/engine/room.cc
   ${source}/engine/voice.cc
   ${source}/engine/voice_group.cc
+  ${source}/engine/vowel_finder.cc
   ${source}/music/interval.cc
   ${source}/music/nearest_note.cc)
 target_include_directories(release_flags PUBLIC ${source} ${CMAKE_SOURCE_DIR})
@@ -52,16 +59,23 @@ add_executable(unit_tests
   ${source}/dsp/reverb_test.cc
   ${source}/engine/audio_history_test.cc
   ${source}/engine/auto_voices_test.cc
+  ${source}/engine/caught_pad_test.cc
   ${source}/engine/copy_leveler_test.cc
+  ${source}/engine/engine_test.cc
   ${source}/engine/grain_player_test.cc
   ${source}/engine/just_tuner_test.cc
+  ${source}/engine/layer_test.cc
+  ${source}/engine/pad_snapshot_test.cc
   ${source}/engine/period_tracker_test.cc
   ${source}/engine/pitch_corrector_test.cc
   ${source}/engine/pitch_detector_test.cc
   ${source}/engine/pitch_line_test.cc
+  ${source}/engine/pressed_keys_test.cc
   ${source}/engine/random_test.cc
+  ${source}/engine/room_test.cc
   ${source}/engine/voice_group_test.cc
   ${source}/engine/voice_test.cc
+  ${source}/engine/vowel_finder_test.cc
   ${source}/music/interval_test.cc
   ${source}/music/just_intonation_test.cc
   ${source}/music/nearest_note_test.cc

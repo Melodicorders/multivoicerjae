@@ -54,15 +54,22 @@ dpf_add_plugin(Multivoicer
             source/dsp/reverb.cc
             source/engine/audio_history.cc
             source/engine/auto_voices.cc
+            source/engine/caught_pad.cc
             source/engine/copy_leveler.cc
+            source/engine/engine.cc
             source/engine/grain_player.cc
             source/engine/just_tuner.cc
+            source/engine/layer.cc
+            source/engine/pad_snapshot.cc
             source/engine/period_tracker.cc
             source/engine/pitch_corrector.cc
             source/engine/pitch_detector.cc
             source/engine/pitch_line.cc
+            source/engine/pressed_keys.cc
+            source/engine/room.cc
             source/engine/voice.cc
             source/engine/voice_group.cc
+            source/engine/vowel_finder.cc
             source/music/interval.cc
             source/music/nearest_note.cc
   FILES_UI source/UI.cpp)

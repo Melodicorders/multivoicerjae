@@ -3,11 +3,14 @@
 #include "PadTrack.hpp"
 #include "Shared.hpp"
 #include "SongTrack.hpp"
+#include "engine/engine.h"
+#include "engine/engine_settings.h"
 #include "extra/Base64.hpp"
 #include "extra/ScopedDenormalDisable.hpp"
 START_NAMESPACE_DISTRHO
 class Multivoicer : public MvPlugin {
-  std::unique_ptr<Harm> h;
+  std::unique_ptr<multivoicer::Engine> h;
+  multivoicer::EngineSettings settings;
   std::atomic<float> v[kCount];
   std::atomic<bool> dirty{true};
   bool pedal = false, pedalOwns = false, button = false, again = false,
@@ -54,30 +57,30 @@ class Multivoicer : public MvPlugin {
   // Parameters may arrive on any thread, so setters only store; the audio
   // thread applies them here at the start of a block.
   void apply(bool commands = true) {
-    Params& p = h->p;
-    p.lead = db(g(kLead));
-    p.voices = 0.9f * db(g(kVoices));
-    p.slideMs = g(kSlide);
-    p.attackMs = g(kAttack);
-    p.releaseMs = g(kRelease);
-    p.maxSlide = (int)(g(kMaxSlide) + .5f);
-    p.wheel = wheel;
-    p.pan = {static_cast<multivoicer::PanMode>((int)(g(kPanMode) + .5f)),
-             g(kWidth) * .01f, g(kPanStart), g(kPanMin) * .01f,
-             g(kPanSlope) * .01f / 12};
-    p.unison = (int)(g(kCopies) + .5f);
-    p.follow = g(kFollow) * .01f;
-    p.driftCents = g(kDrift);
-    p.formantSt = g(kFormant);
-    p.tuneLead = g(kTune) > .5f;
-    p.tuneMs = g(kTuneMs);
-    p.amount = g(kTuneAmount) * .01f;
-    p.vibrato = g(kTuneVib) * .01f;
-    p.hold = g(kTuneHold) * .01f;
-    p.tuneKeys = g(kTuneTo) > .5f;
-    p.diatonic = g(kScale) > .5f;
+    multivoicer::EngineSettings& p = settings;
+    p.singer.gain = db(g(kLead));
+    p.chord.gain = 0.9f * db(g(kVoices));
+    p.chord.slide_ms = g(kSlide);
+    p.chord.attack_ms = g(kAttack);
+    p.chord.release_ms = g(kRelease);
+    p.chord.max_slide = (int)(g(kMaxSlide) + .5f);
+    p.chord.wheel = wheel;
+    p.chord.pan = {static_cast<multivoicer::PanMode>((int)(g(kPanMode) + .5f)),
+                   g(kWidth) * .01f, g(kPanStart), g(kPanMin) * .01f,
+                   g(kPanSlope) * .01f / 12};
+    p.chord.copies = (int)(g(kCopies) + .5f);
+    p.chord.vibrato = g(kFollow) * .01f;
+    p.chord.drift_cents = g(kDrift);
+    p.chord.formant_semitones = g(kFormant);
+    p.singer.is_corrected = g(kTune) > .5f;
+    p.singer.speed_ms = g(kTuneMs);
+    p.singer.amount = g(kTuneAmount) * .01f;
+    p.singer.vibrato = g(kTuneVib) * .01f;
+    p.singer.hold = g(kTuneHold) * .01f;
+    p.singer.follows_keys = g(kTuneTo) > .5f;
+    p.autos.is_diatonic = g(kScale) > .5f;
     // the microphone's strip, then the three on the way out
-    multivoicer::EffectsSettings& f = p.fx;
+    multivoicer::EffectsSettings& f = p.microphone_effects;
     f.enabled = g(kFxOn) > .5f;
     f.gate_db = g(kGate);
     f.high_pass_hz = g(kHp);
@@ -102,77 +105,87 @@ class Multivoicer : public MvPlugin {
       q.low_pass_hz = g(at + 7);
       q.drive_model = static_cast<multivoicer::DriveModel>(pick(model, 2));
     };
-    strip(p.chordFx, kCFxOn, kCModel);
-    strip(p.harmFx, kHFxOn, kHModel);
-    strip(p.padFx, kPFxOn, kPModel);
+    strip(p.chord.effects, kCFxOn, kCModel);
+    strip(p.autos.effects, kHFxOn, kHModel);
+    strip(p.pad.effects, kPFxOn, kPModel);
     if (g(kTone) < 99.5f)
-      p.chordFx.low_pass_hz = std::min(
-          p.chordFx.low_pass_hz,
+      p.chord.effects.low_pass_hz = std::min(
+          p.chord.effects.low_pass_hz,
           std::max(
               300.f,
               250 *
                   std::pow(72.f,
                            g(kTone) *
                                .01f)));  // Tone, from a project made with 0.0.1
-    p.harmOn = g(kHarmOn) > .5f;
-    p.harm = 0.9f * db(g(kHarmLevel));
-    p.harmFormant = g(kHarmFormant);
+    p.autos.is_on = g(kHarmOn) > .5f;
+    p.autos.gain = 0.9f * db(g(kHarmLevel));
+    p.autos.formant_semitones = g(kHarmFormant);
     for (int i = 0; i < kIvN; i++)
-      p.iv[i] = {g(ivp(i, 0)) > .5f,    (int)std::lround(g(ivp(i, 1))),
-                 g(ivp(i, 2)) * .01f,   db(g(ivp(i, 3))),
-                 g(kIvAct + i) > .5f,   g(kIvDelay + i),
-                 pick(kIvCopies + i, 3)};
-    p.rangePan = g(kIvSpread) * .01f;
-    p.rangeDelay = g(kIvLate) * .01f;
-    p.quantize = g(kQuantize) > .5f;
-    p.refHz = g(kRefHz);
-    p.chordFx.chorus = g(kCChorus) * .01f;
-    p.harmFx.chorus = g(kHChorus) * .01f;
-    p.padFx.chorus = g(kPChorus) * .01f;
-    for (int i = 0; i < 4; i++) p.send[i] = g(kRoomYou + i) * .01f;
-    p.decay = g(kRoomDecay);
-    p.roomTone = g(kRoomTone) * .01f;
+      p.autos.voices[i] = {g(ivp(i, 0)) > .5f,
+                           g(kIvAct + i) > .5f,
+                           (int)std::lround(g(ivp(i, 1))),
+                           g(ivp(i, 2)) * .01f,
+                           db(g(ivp(i, 3))),
+                           g(kIvDelay + i),
+                           pick(kIvCopies + i, 3)};
+    p.autos.pan_range = g(kIvSpread) * .01f;
+    p.autos.delay_range = g(kIvLate) * .01f;
+    p.autos.is_quantized = g(kQuantize) > .5f;
+    p.reference_hz = g(kRefHz);
+    p.chord.effects.chorus = g(kCChorus) * .01f;
+    p.autos.effects.chorus = g(kHChorus) * .01f;
+    p.pad.effects.chorus = g(kPChorus) * .01f;
+    p.singer.room_send = g(kRoomYou) * .01f;
+    p.chord.room_send = g(kRoomYou + 1) * .01f;
+    p.autos.room_send = g(kRoomYou + 2) * .01f;
+    p.pad.room_send = g(kRoomYou + 3) * .01f;
+    p.room_decay_seconds = g(kRoomDecay);
+    p.room_tone = g(kRoomTone) * .01f;
 
     const int si = pick(kScale, multivoicer::kNumScales - 1);
     int m = si == multivoicer::kCustomScale ? (int)(g(kScaleMask) + .5f) & 0xFFF
                                             : multivoicer::kScales[si].mask;
     if (!m) m = 1;
     const int k = pick(kKey, 11);
-    p.scaleMask = multivoicer::ScaleMaskInKey(m, k);
-    p.padGain = db(g(kPadLevel));
-    p.padWidth = g(kPadWidth) * .01f;
-    p.padMotion = g(kPadMotion) * .01f;
-    p.padFormant = g(kPadFormant);
-    p.padInMs = g(kPadIn);
-    p.padOutMs = g(kPadOut);
-    p.padLenMs = g(kPadLen);
+    p.scale_mask = multivoicer::ScaleMaskInKey(m, k);
+    p.pad.gain = db(g(kPadLevel));
+    p.pad.width = g(kPadWidth) * .01f;
+    p.pad.motion = g(kPadMotion) * .01f;
+    p.pad.formant_semitones = g(kPadFormant);
+    p.pad.attack_ms = g(kPadIn);
+    p.pad.release_ms = g(kPadOut);
+    p.pad.length_ms = g(kPadLen);
+    h->Set(p);
     {
       const bool f = g(kPadNotes) > .5f;
-      if (!f && h->p.padFollow && h->sustain && rolling && hostIsRecording &&
-          h->anyPad()) {
+      if (!f && h->pad().follows_keys() && h->pad().is_on() && rolling &&
+          hostIsRecording && h->pad().HasVoices()) {
         pend.on = true;
         pend.t = now;
         pend.src = Click;
         pend.late = pend.mute = false;
       } /* it was filed without keys, since it followed them. From here on it
            keeps these */
-      h->setPadFollow(f);
+      h->SetPadFollowsKeys(f);
     }
-    h->setJust(g(kJust) > .5f);
+    h->SetJustIntonation(g(kJust) > .5f);
     float late = 0;
-    for (const auto& q : p.iv)
-      late =
-          std::max(late, q.delay * p.rangeDelay); /* one just switched off still
+    for (const auto& q : p.autos.voices)
+      late = std::max(
+          late,
+          q.delay_ms * p.autos.delay_range); /* one just switched off still
                                                      has its tail to play */
     fades = (uint32_t)(0.0022f *
-                       std::max(p.releaseMs + late / 2.2f, p.padOutMs) * h->fs);
+                       std::max(p.chord.release_ms + late / 2.2f,
+                                p.pad.release_ms) *
+                       h->sample_rate());
     if (!commands) return;
     const bool b = g(kSustain) > .5f, a = g(kPadAgain) > .5f;
-    if (h->n < quiet) {
+    if (h->now() < quiet) {
     } else if (b != button)
       byParameter(b);
     button = b;
-    if (a && !again && h->sustain && h->n >= quiet)
+    if (a && !again && h->pad().is_on() && h->now() >= quiet)
       grab(true, rolling && hostIsRecording ? Click : Host);
     again = a;
     const int t = (int)std::lround(g(kTranspose));
@@ -195,17 +208,18 @@ class Multivoicer : public MvPlugin {
   }
   void lift(int a) {
     if (sounding[a] >= 0) {
-      h->noteOff(sounding[a]);
+      h->NoteOff(sounding[a]);
       sounding[a] = -1;
     }
   }
   // Button, pedal and keys all lead here, and the last action wins
   enum { Host = PadTrack::Host, Click = PadTrack::Click };
   bool grab(bool anew, uint8_t src = Host) {
-    if (h->sustain && (!anew || h->n - grabN < (int64_t)(0.08f * h->fs)))
+    if (h->pad().is_on() &&
+        (!anew || h->now() - grabN < (int64_t)(0.08f * h->sample_rate())))
       return false;
     pedalOwns = false;
-    grabN = h->n;
+    grabN = h->now();
     born = rolling;
     pend.on = false;
     if (src == Click && hostIsRecording) takeover = true;
@@ -215,24 +229,25 @@ class Multivoicer : public MvPlugin {
     if (src == Host && rolling && have && !hostIsRecording) {
       const int i = track->find(now, PadTrack::Catch, Host, NEAR);
       if (i >= 0 && track->e[i].shot >= 0 &&
-          h->sameKeys(track->shot[track->e[i].shot])) {
-        h->load(track->shot[track->e[i].shot]);
+          h->HoldsKeysOf(track->shot[track->e[i].shot])) {
+        h->LoadPad(track->shot[track->e[i].shot], false);
         track->e[i].pass = pass;
         mirrored = true;
         return true;
       }
     }
-    if (h->sustain)
+    if (h->pad().is_on())
       recatch();
     else
-      h->setSustain(true);
+      h->SetSustain(true);
     if (rolling && (src == Host || hostIsRecording)) {
       pend.on = true;
       pend.t = now;
       pend.src = src;
       pend.late = false;
-      pend.mute = src == Click && h->state == Harm::Armed;
-      if ((h->padOpen && !h->p.padFollow) || pend.mute)
+      pend.mute =
+          src == Click && h->pad().state() == multivoicer::PadState::kArmed;
+      if ((h->pad().is_open() && !h->pad().follows_keys()) || pend.mute)
         note(PadTrack::LetGo, src, 1);
     }
     mirrored = src == Host;
@@ -240,13 +255,13 @@ class Multivoicer : public MvPlugin {
   }
   void letGo(uint8_t src = Host) {
     pedalOwns = false;
-    if (!h->sustain) return;
+    if (!h->pad().is_on()) return;
     if (src == Click && hostIsRecording) takeover = true;
     commit(true, true); /* however short, it rang */
     if (rolling && !pend.on && (src == Host || hostIsRecording))
       note(PadTrack::LetGo, src, 0);
     pend.on = false;
-    h->setSustain(false);
+    h->SetSustain(false);
   }
   // ---- the song memory: what every setting is at each place in the song.
   // SongTrack.hpp has the rules; here is who turned what, and where While
@@ -274,12 +289,12 @@ class Multivoicer : public MvPlugin {
                         // parameters to look at; reached: where the last block
                         // ended; where: the playhead; due: the next change
   int64_t echoes() const {
-    return (int64_t)(2 * h->fs);
+    return (int64_t)(2 * h->sample_rate());
   }  // so long an echo may take
   bool echo(int k, float x) const {
-    const int64_t ago = h->n - sentAt[k];
+    const int64_t ago = h->now() - sentAt[k];
     if (ago >= echoes()) return false;
-    if (ago < (int64_t)(.25f * h->fs))
+    if (ago < (int64_t)(.25f * h->sample_rate()))
       return true; /* nobody goes from the mouse to a controller so fast, and a
                       fast mouse may have said more than the log holds */
     const float e = 1e-4f * (defs[k].hi - defs[k].lo);
@@ -298,7 +313,7 @@ class Multivoicer : public MvPlugin {
     if (!mine) return false;
     const bool ruled = rules, tape = rolling && hostIsRecording;
     bool moved = false;
-    const int64_t n = h->n;
+    const int64_t n = h->now();
     if (reload) {
       reload = open = false;
       for (int k = 0; k < kCount; k++) {
@@ -437,8 +452,9 @@ class Multivoicer : public MvPlugin {
       snap.now[k].taken.store(got[k], std::memory_order_release);
     }
     snap.rules.store(rules, std::memory_order_release);
-    if (h->n - counted > (int64_t)(.03f * h->fs) || h->n < counted) {
-      counted = h->n;
+    if (h->now() - counted > (int64_t)(.03f * h->sample_rate()) ||
+        h->now() < counted) {
+      counted = h->now();
       snap.moves.store(song->moves(), rx);
       snap.full.store(song->changes() >= Song::most - 2, rx);
       for (int k = 0; k < kCount; k++)
@@ -495,7 +511,7 @@ class Multivoicer : public MvPlugin {
   // remember it. If the host then plays it back by itself, it is automation
   // after all: from there on the entry only mirrors it
   void byParameter(bool down) {
-    if (rolling && !hostIsRecording && have && h->n >= handsOn) {
+    if (rolling && !hostIsRecording && have && h->now() >= handsOn) {
       const int i = track->find(now, down ? PadTrack::Catch : PadTrack::LetGo,
                                 Click, NEAR);
       if (i >= 0) {
@@ -537,29 +553,31 @@ class Multivoicer : public MvPlugin {
   // the keyboard plays it)
   void commit(bool last = false, bool cut = false) {
     if (!pend.on) return;
-    if (!h->sustain) {
+    if (!h->pad().is_on()) {
       pend.on = false;
       return;
     }
-    if (!(h->state == Harm::Ringing || (cut && h->state == Harm::Catching)) ||
-        (h->padOpen && !h->p.padFollow && !last) ||
-        (!last &&
-         h->n - grabN < (int64_t)((h->p.padLenMs * 0.001f + 0.12f) * h->fs)))
+    if (!(h->pad().state() == multivoicer::PadState::kRinging ||
+          (cut && h->pad().state() == multivoicer::PadState::kCatching)) ||
+        (h->pad().is_open() && !h->pad().follows_keys() && !last) ||
+        (!last && h->now() - grabN <
+                      (int64_t)((settings.pad.length_ms * 0.001f + 0.12f) *
+                                h->sample_rate())))
       return;
-    if (!h->p.padFollow && !h->anyPad()) return;
+    if (!h->pad().follows_keys() && !h->pad().HasVoices()) return;
     if (!have) return;
     if (pend.src == Host) {
       const int k = track->find(pend.t, PadTrack::Catch, Host, NEAR);
       if (k >= 0) track->erase(k);
     }
     const int s = track->room(pend.t);
-    if (s >= 0 && h->save(track->shot[s])) {
+    if (s >= 0 && h->SavePad(track->shot[s])) {
       const int i =
           track->insert(pend.t, PadTrack::Catch, pend.src, pend.late, pass);
       if (i >= 0)
         track->e[i].shot = s;
       else
-        track->shot[s].used = false;
+        track->shot[s].is_used = false;
     }
     pend.on = false;
   }
@@ -584,14 +602,14 @@ class Multivoicer : public MvPlugin {
       }
     }
     if (i >= 0 && track->e[i].kind == PadTrack::Catch) {
-      h->load(track->shot[track->e[i].shot], open);
+      h->LoadPad(track->shot[track->e[i].shot], open);
       born = true;
       mirrored = track->e[i].src == Host;
       pedalOwns = false;
-      grabN = h->n;
+      grabN = h->now();
       chased = from;
     } else if (born) {
-      h->setSustain(false);
+      h->SetSustain(false);
       born = false;
     }
     if (k >= 0) {
@@ -612,7 +630,7 @@ class Multivoicer : public MvPlugin {
   void stopped() {
     have ? commit(true) : void();
     if (born) {
-      h->setSustain(false);
+      h->SetSustain(false);
       born = false;
     }
     pend.on = takeover = wantChase = false;
@@ -635,13 +653,13 @@ class Multivoicer : public MvPlugin {
         continue;
       }
       if (e.kind == PadTrack::Catch) {
-        h->load(track->shot[e.shot]);
+        h->LoadPad(track->shot[e.shot], false);
         born = true;
         mirrored = pedalOwns = false;
-        grabN = h->n;
+        grabN = h->now();
         pend.on = false;
-      } else if (e.kind == PadTrack::LetGo && h->sustain) {
-        h->setSustain(false);
+      } else if (e.kind == PadTrack::LetGo && h->pad().is_on()) {
+        h->SetSustain(false);
         pend.on = false;
       }
       i++;
@@ -657,22 +675,22 @@ class Multivoicer : public MvPlugin {
       if (e.src == Host && e.pass != pass && e.t >= from &&
           e.t < now - NEAR - 0.1 &&
           !(e.kind == PadTrack::Catch && pend.on &&
-            h->state == Harm::Catching)) {
+            h->pad().state() == multivoicer::PadState::kCatching)) {
         if (e.kind == PadTrack::LetGo && !e.value && mirrored && born)
-          h->setSustain(false);
+          h->SetSustain(false);
         track->erase(i);
       } else
         i++;
     }
   }
   void recatch() {
-    if (h->sustain) {
-      h->setSustain(false);
-      h->setSustain(true);
+    if (h->pad().is_on()) {
+      h->SetSustain(false);
+      h->SetSustain(true);
     }
   }  // the old pad fades out under the new one
   void renew(double r) {
-    h.reset(new Harm(r > 1000 ? (float)r : 48000.f));
+    h.reset(new multivoicer::Engine(r > 1000 ? (float)r : 48000.f));
     forget();
   }
   void forget() {
@@ -815,7 +833,7 @@ class Multivoicer : public MvPlugin {
     fresh = false;
   }
   void activate() override {
-    if (h && std::fabs(h->fs - getSampleRate()) < 1)
+    if (h && std::fabs(h->sample_rate() - getSampleRate()) < 1)
       fresh = true;
     else
       renew(getSampleRate());
@@ -848,7 +866,8 @@ class Multivoicer : public MvPlugin {
     if ((on || off) && cmd >= 0 && cmd <= 2 && g(kControlKeys) > .5f) {
       if (cmd == 2) {
         choosing = on;
-        if (on && lastKey >= 0 && h->n - lastAt < (int64_t)(0.03f * h->fs)) {
+        if (on && lastKey >= 0 &&
+            h->now() - lastAt < (int64_t)(0.03f * h->sample_rate())) {
           lift(lastKey);
           choose(lastKey);
         }
@@ -869,26 +888,26 @@ class Multivoicer : public MvPlugin {
       if (sounding[a] >= 0 && sounding[a] != t) lift(a);
       sounding[a] = (int8_t)t;
       lastKey = a;
-      lastAt = h->n;
-      const bool waits = h->padOpen && h->padOpenAt < 0;
-      h->noteOn(t, b / 127.f);
-      if (waits && h->padOpenAt >= 0) {
+      lastAt = h->now();
+      const bool waits = h->pad().is_open() && h->pad().first_key_at() < 0;
+      h->NoteOn(t, b / 127.f);
+      if (waits && h->pad().first_key_at() >= 0) {
         pend.t = now;
         pend.late = true;
       }
     } else if (off)
       lift(a);
     else if (s == 0xE0)
-      h->bendT = ((b << 7 | a) - 8192) / 8192.f * 2;
+      h->SetBend(((b << 7 | a) - 8192) / 8192.f * 2);
     else if (s == 0xB0) {
       if (a == 64 || a == 66) {
         const bool dn = b >= 64;
         if (dn && !pedal) {
-          if (chased >= 0 && now - chased < 0.06 && h->sustain)
+          if (chased >= 0 && now - chased < 0.06 && h->pad().is_on())
             pedalOwns = true; /* the host restates a pedal held across the
                                  start: that pad is already back */
           else {
-            const bool was = h->sustain;
+            const bool was = h->pad().is_on();
             if (grab(true)) pedalOwns = !was;
           }
         } else if (!dn && pedal && pedalOwns)
@@ -898,7 +917,7 @@ class Multivoicer : public MvPlugin {
         wheel = b / 127.f;
         apply();
       } else if (a == 123 || a == 120) {
-        h->allOff();
+        h->AllNotesOff();
         std::memset(sounding, -1, sizeof sounding);
         choosing = false;
       }
@@ -912,16 +931,17 @@ class Multivoicer : public MvPlugin {
     if (fresh) {
       fresh = false;
       if (hostIsOffline) {
-        h->reset();
+        h->Reset();
         forget();
       } else {
-        h->restart();
+        h->Restart();
         std::memset(sounding, -1, sizeof sounding);
         choosing = false;
         button = g(kSustain) > .5f;
       }
     }
-    if (loaded.exchange(false)) quiet = h->n + (int64_t)(0.2f * h->fs);
+    if (loaded.exchange(false))
+      quiet = h->now() + (int64_t)(0.2f * h->sample_rate());
     std::unique_lock<std::mutex> lk(track->m, std::try_to_lock);
     have = lk.owns_lock();
     double pos = 0;
@@ -929,10 +949,10 @@ class Multivoicer : public MvPlugin {
       const TimePosition& t = getTimePosition();
       const int64_t f = (int64_t)t.frame;
       if (t.playing) {
-        pos = now = f / (double)h->fs;
+        pos = now = f / (double)h->sample_rate();
         if (!rolling || std::llabs(f - expect) > 64) {
           if (rolling && have) commit(true);
-          h->jump();
+          h->Jump();
           rolling = true;
           begin(pos);
         }
@@ -949,13 +969,15 @@ class Multivoicer : public MvPlugin {
     std::unique_lock<std::mutex> ls(song->m, std::try_to_lock);
     mine = ls.owns_lock();
     const bool m = remember(
-        rolling ? pos : (int64_t)getTimePosition().frame / (double)h->fs, d);
+        rolling ? pos
+                : (int64_t)getTimePosition().frame / (double)h->sample_rate(),
+        d);
     if (have && rolling && wantChase) {
       if (d || m) apply(false);
       chase();
     }  // the pad of this place comes back under the settings of this place
     if (const int c = uiCommand.exchange(0, std::memory_order_acquire)) {
-      handsOn = h->n + (int64_t)(0.3f * h->fs);
+      handsOn = h->now() + (int64_t)(0.3f * h->sample_rate());
       if (c == 1)
         grab(false, Click);
       else if (c == 2)
@@ -984,9 +1006,9 @@ class Multivoicer : public MvPlugin {
       static float buf[2][8192];
       for (uint32_t j = 0; j < N; j++) {
         const float f =
-            233.1f *
-            std::exp2(0.002f * std::sin(2 * 3.14159f * 5 * (t + j) / h->fs));
-        ph += f / h->fs;
+            233.1f * std::exp2(0.002f * std::sin(2 * 3.14159f * 5 * (t + j) /
+                                                 h->sample_rate()));
+        ph += f / h->sample_rate();
         if (ph >= 1) ph -= 1;
         const float s = (ph < .5f ? ph * 2 : 0) * 0.2f;
         z += 0.2f * (s - z);
@@ -994,43 +1016,43 @@ class Multivoicer : public MvPlugin {
       }
       in = const_cast<const float**>(new const float*[2]{buf[0], buf[1]});
       auto at = [&](double sec) {
-        const int64_t q = (int64_t)(sec * h->fs);
+        const int64_t q = (int64_t)(sec * h->sample_rate());
         return q >= t && q < t + N;
       };
       static const int ch[] = {18, 30, 46, 54, 58, 61}, c2[] = {63, 68, 73};
       if (at(.6))
-        for (int k : ch) h->noteOn(k, .9f);
+        for (int k : ch) h->NoteOn(k, .9f);
       if (getenv("MV_SLIDE") && at(2.55)) {
         static const int n[] = {23, 35, 44, 51, 59, 63};
-        for (int k : ch) h->noteOff(k);
-        for (int k : n) h->noteOn(k, 1);
+        for (int k : ch) h->NoteOff(k);
+        for (int k : n) h->NoteOn(k, 1);
       }
       if (at(3.0)) {
         v[kSustain] = 1;
         apply();
-        for (int k : ch) h->noteOff(k);
+        for (int k : ch) h->NoteOff(k);
       }
       if (at(3.6))
-        for (int k : c2) h->noteOn(k, 1);
+        for (int k : c2) h->NoteOn(k, 1);
       t += N;
     }
 #endif
     while (i < N) {
-      now = pos + i / (double)h->fs;
+      now = pos + i / (double)h->sample_rate();
       uint32_t e = std::min(N, i + 256);
       if (mine && rules && rolling) {
-        if ((due - pos) * h->fs <= i + 1e-6) {
+        if ((due - pos) * h->sample_rate() <= i + 1e-6) {
           do settle(std::max(now, due));
-          while ((due - pos) * h->fs <= i + 1e-6);
+          while ((due - pos) * h->sample_rate() <= i + 1e-6);
           apply(false);
         }
-        const double c = (due - pos) * h->fs;
+        const double c = (due - pos) * h->sample_rate();
         if (c < N)
           e = std::min(e, std::max(i + 1, (uint32_t)std::ceil(c - 1e-6)));
       }  // a change may lie between two samples: it is due on the next
       if (have && rolling) {
         playClicks();
-        const double c = (nextClick() - pos) * h->fs;
+        const double c = (nextClick() - pos) * h->sample_rate();
         if (c < N)
           e = std::min(e, std::max(i + 1, (uint32_t)std::ceil(c - 1e-6)));
       }
@@ -1044,8 +1066,9 @@ class Multivoicer : public MvPlugin {
                       : eL < 0.001f * eR ? r
                                          : 0.5f * (l + r);
       }  // a mic on one side only is still full level
-      h->process(mono, out[0] + i, out[1] + i, e - i);
-      if (pend.on && pend.mute && h->state == Harm::Ringing) {
+      h->Process(mono, out[0] + i, out[1] + i, e - i);
+      if (pend.on && pend.mute &&
+          h->pad().state() == multivoicer::PadState::kRinging) {
         pend.t = now;
         pend.late = true;
         pend.mute = false;
@@ -1055,7 +1078,9 @@ class Multivoicer : public MvPlugin {
     while (k < ne) midi(ev[k++]);
     {
       const double z =
-          expect / (double)h->fs; /* a frame over the rate, as pos will be: the
+          expect /
+          (double)
+              h->sample_rate(); /* a frame over the rate, as pos will be: the
                                      same place is the same number */
       if (mine && open) song->run(z);
       if (rolling && (mine || pass == passOf)) reached = z;
@@ -1068,61 +1093,65 @@ class Multivoicer : public MvPlugin {
       snap.saved.store(track->catches(), std::memory_order_relaxed);
     }
     snap.recording.store(rolling && hostIsRecording, std::memory_order_relaxed);
-    hostTailSamples = fades + h->roomTail();
+    hostTailSamples = fades + h->FindTailSamples();
     constexpr auto rx = std::memory_order_relaxed;
     int c = 0;
     for (int q = 0; q < 96; q++) {
       const bool pad = q >= 48;
-      const auto& x =
-          pad ? h->pad_.group.begin()[q - 48] : h->live_.group.begin()[q];
+      const auto& x = pad ? h->pad().layer().group().begin()[q - 48]
+                          : h->chord().begin()[q];
       auto& s = snap.v[q];
       const bool wait = pad && x.vowel < 0;
-      s.pitch.store(
-          x.pitch + x.just_cents * .01f +
-              (pad && !h->p.padFollow ? h->caught.bend - h->ref : h->bend),
-          rx);
+      s.pitch.store(x.pitch + x.just_cents * .01f +
+                        (pad && !h->pad().follows_keys()
+                             ? h->pad().sound().bend - h->reference()
+                             : h->bend()),
+                    rx);
       s.pan.store(x.pan == multivoicer::kNoPan ? 0 : x.pan, rx);
       s.level.store(wait ? 1 : x.envelope * x.level, rx);
       s.state.store(!x.is_on ? 0 : wait ? 3 : pad ? 2 : 1, rx);
       if (pad && x.is_on && x.is_held && x.copy == 0) c++;
     }
-    snap.sung.store(
-        h->pitch.voiced()
-            ? 69 + 12 * std::log2(h->fs / h->pitch.period() / 440.f) - h->ref
-            : 0,
-        rx);
+    snap.sung.store(h->pitch().voiced()
+                        ? 69 +
+                              12 * std::log2(h->sample_rate() /
+                                             h->pitch().period() / 440.f) -
+                              h->reference()
+                        : 0,
+                    rx);
     for (int i = 0; i < 3 * kIvN; i++) {
-      const auto& x = h->autos.voice(i % kIvN, i / kIvN);
+      const auto& x = h->autos().voice(i % kIvN, i / kIvN);
       auto& s = snap.v[96 + i];
-      s.pitch.store(h->autos.pitch(i % kIvN) - h->ref, rx);
+      s.pitch.store(h->autos().pitch(i % kIvN) - h->reference(), rx);
       s.pan.store(x.pan == multivoicer::kNoPan ? 0 : x.pan, rx);
-      s.level.store(h->pitch.voiced() ? x.envelope * x.level : 0, rx);
-      s.state.store(x.is_on && h->corrector.is_singing() ? 4 : 0, rx);
+      s.level.store(h->pitch().voiced() ? x.envelope * x.level : 0, rx);
+      s.state.store(x.is_on && h->corrector().is_singing() ? 4 : 0, rx);
     }
     snap.wheel.store(wheel, rx);
-    snap.fixed.store(h->pitch.voiced() && h->p.tuneLead
-                         ? 100 * h->corrector.correction()
+    snap.fixed.store(h->pitch().voiced() && settings.singer.is_corrected
+                         ? 100 * h->corrector().correction()
                          : 0,
                      rx);
-    snap.note.store(h->corrector.note(), rx);
-    snap.press.store(h->inC.compressor_reduction_db(), rx);
-    snap.ess.store(-20 * std::log10(std::max(h->inC.de_esser_gain(), 1e-3f)),
+    snap.note.store(h->corrector().note(), rx);
+    snap.press.store(h->microphone_effects().compressor_reduction_db(), rx);
+    snap.ess.store(-20 * std::log10(std::max(
+                             h->microphone_effects().de_esser_gain(), 1e-3f)),
                    rx);
     for (int i = 0; i < 5; i++) {
       snap.meter[i].store(
-          std::max(h->peak[i], snap.meter[i].load(rx) *
-                                   std::exp2(-(float)N / (0.12f * h->fs))),
+          std::max(h->TakePeak(static_cast<multivoicer::Engine::Part>(i)),
+                   snap.meter[i].load(rx) *
+                       std::exp2(-(float)N / (0.12f * h->sample_rate()))),
           rx);
-      h->peak[i] = 0;
     }
     snap.learning.store(learning, rx);
     snap.sustained.store(c, rx);
-    snap.engaged.store(h->sustain, rx);
-    snap.padState.store(h->state, rx);
+    snap.engaged.store(h->pad().is_on(), rx);
+    snap.padState.store(static_cast<int>(h->pad().state()), rx);
     snap.offset.store(offset(), rx);
     snap.choosing.store(choosing, rx);
-    snap.root.store(h->leadTriad.root, rx);
-    snap.third.store(static_cast<int>(h->leadTriad.third), rx);
+    snap.root.store(h->singer_triad().root, rx);
+    snap.third.store(static_cast<int>(h->singer_triad().third), rx);
     snap.seq.fetch_add(1, rx);
   }
 };

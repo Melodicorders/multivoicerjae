@@ -7,16 +7,17 @@
 #include <cmath>
 #include <cstdint>
 
+#include "engine/smoothing.h"
+
 namespace multivoicer {
 namespace {
 
-constexpr int kUpdateInterval = 16;
 constexpr float kSilence = 1e-9f;
 
 }  // namespace
 
 void CopyLeveler::Prepare(float sample_rate) {
-  step_ = 1 - std::exp(-1 / (0.12f * sample_rate));
+  step_ = SmoothingStep(0.12f, 1, sample_rate);
   for (Side& side : sides_) side = Side();
 }
 

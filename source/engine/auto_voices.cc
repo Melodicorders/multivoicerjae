@@ -8,8 +8,10 @@
 #include <cstdint>
 
 #include "engine/copy_leveler.h"
+#include "engine/in_order.h"
 #include "engine/pitch_corrector.h"
 #include "engine/random.h"
+#include "engine/smoothing.h"
 #include "engine/voice.h"
 #include "music/interval.h"
 #include "music/just_intonation.h"
@@ -17,14 +19,9 @@
 namespace multivoicer {
 namespace {
 
-constexpr int kUpdateInterval = PitchCorrector::kUpdateInterval;
-
-// -ffast-math reorders a sum whenever the code around it changes, and with it
-// the last bits of a pitch. A sum that passes through here stays in order.
-float InOrder(float sum) {
-  volatile float kept = sum;
-  return kept;
-}
+// How far a voice follows the singer's vibrato, in semitones: as far as the
+// voices of keys, see PitchDetector::vibrato_octaves().
+constexpr float kMaxVibrato = 0.48f;
 
 // Returns the gain of each of `copies` that makes them as loud as one.
 float GainForCopies(int copies) {
@@ -38,8 +35,8 @@ float HzOf(float pitch) { return 440 * std::exp2((pitch - 69) / 12); }
 
 void AutoVoices::Prepare(float sample_rate) {
   sample_rate_ = sample_rate;
-  interval_step_ = 1 - std::exp(-kUpdateInterval / (0.02f * sample_rate));
-  quantized_step_ = 1 - std::exp(-kUpdateInterval / (0.003f * sample_rate));
+  interval_step_ = SmoothingStep(0.02f, kUpdateInterval, sample_rate);
+  quantized_step_ = SmoothingStep(0.003f, kUpdateInterval, sample_rate);
   for (Delay& delay : delays_) delay.Prepare(sample_rate);
   Reset();
 }
@@ -102,9 +99,10 @@ void AutoVoices::UpdatePitches(const PitchCorrector& singer, bool is_voiced,
     // it. It glides there within 10 cents in 15 ms after a leap. The interval
     // follows, so that switching off starts from here.
     if (settings_.is_quantized) {
-      const float target = InOrder(
-          note + reference + SemitonesFromEqual(note, triad) +
-          settings_.vibrato * 0.48f * std::tanh(singer.wobble() / 0.48f));
+      const float target =
+          InOrder(note + reference + SemitonesFromEqual(note, triad) +
+                  settings_.vibrato * kMaxVibrato *
+                      std::tanh(singer.wobble() / kMaxVibrato));
       pitches_[i] =
           starts ? target
                  : pitches_[i] + quantized_step_ * (target - pitches_[i]);
