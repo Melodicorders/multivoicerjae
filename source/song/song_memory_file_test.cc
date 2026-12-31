@@ -173,7 +173,8 @@ TEST_F(SongMemoryFileTest, RefusesAnyOtherLength) {
 }
 
 TEST_F(SongMemoryFileTest, RefusesWhatCannotBe) {
-  constexpr double kTooFar = SongMemory::kFurthestTime + 1;
+  // Static, since not every compiler lets a lambda use it otherwise.
+  static constexpr double kTooFar = SongMemory::kFurthestTime + 1;
   const struct {
     const char* name;
     std::function<void(FileContents&)> damage;

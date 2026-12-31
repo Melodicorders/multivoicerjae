@@ -390,8 +390,9 @@ TEST_F(PadTrackFileTest, RefusesMoreThanTheTrackHolds) {
 }
 
 TEST_F(PadTrackFileTest, RefusesWhatCannotBe) {
-  constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
-  constexpr float kInfinity = std::numeric_limits<float>::infinity();
+  // Static, since not every compiler lets a lambda use them otherwise.
+  static constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
+  static constexpr float kInfinity = std::numeric_limits<float>::infinity();
   const struct {
     const char* name;
     std::function<void(FileContents&)> damage;
