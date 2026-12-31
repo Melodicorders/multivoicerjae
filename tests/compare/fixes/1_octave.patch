@@ -1,0 +1,9 @@
+--- a/source/harm.h
++++ b/source/harm.h
+@@ -72,2 +72,4 @@
+-    float rr[2*32+3]; int c0=pick*DEC-DEC-1,bi=1; for(int k=0;k<2*DEC+3;k++){ int tau=c0+k; rr[k]=ncc(n-1,std::max(tau*2,160),tau); if(k&&k<2*DEC+2&&rr[k]>rr[bi])bi=k; }
+-    float a=rr[bi-1],b=rr[bi],c=rr[bi+1],d=a-2*b+c; float off=std::fabs(d)>1e-9f?std::clamp(0.5f*(a-c)/d,-1.f,1.f):0; float Tn=c0+bi+off;
++    float b=0; auto refine=[&](int at){ float rr[2*32+3]; int c0=at*DEC-DEC-1,bi=1; for(int k=0;k<2*DEC+3;k++){ int tau=c0+k; rr[k]=ncc(n-1,std::max(tau*2,160),tau); if(k&&k<2*DEC+2&&rr[k]>rr[bi])bi=k; }
++      float a=rr[bi-1],c=rr[bi+1],d; b=rr[bi]; d=a-2*b+c; float off=std::fabs(d)>1e-9f?std::clamp(0.5f*(a-c)/d,-1.f,1.f):0; return c0+bi+off; };
++    const float lag=refine(pick),whole=b; float Tn=lag;
++    for(int q=6;q>1;q--){ const float want=lag/q; if(want<TMIN)continue; const float at=refine((int)std::lround(want/DEC)); if(b>=0.9f*whole){Tn=at;break;} }
