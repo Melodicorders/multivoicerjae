@@ -13,7 +13,11 @@
 #include <vector>
 
 #include "DistrhoPluginInternal.hpp"
+#ifdef MULTIVOICER_REFERENCE
+#include "tests/compare/reference_window_link.h"
+#else
 #include "tests/compare/window_link.h"
+#endif
 
 namespace {
 

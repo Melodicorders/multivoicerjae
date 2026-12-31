@@ -55,7 +55,7 @@ class PadTrack {
 
   PadTrack();
 
-  std::mutex& mutex() { return mutex_; }
+  std::mutex& mutex() const { return mutex_; }
 
   // The events are numbered from 0 in the order of time.
   int num_events() const { return num_events_; }
@@ -94,7 +94,7 @@ class PadTrack {
   void CopyTo(PadTrack& other) const;
 
  private:
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
   int num_events_ = 0;
   PadEvent events_[kMaxEvents];
   PadSnapshot snapshots_[kMaxSnapshots];

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.15)
-project(Multivoicer LANGUAGES C CXX) # the version number lives in source/Shared.hpp
+project(Multivoicer LANGUAGES C CXX) # the version number lives in source/plugin/version.h
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,12 +39,17 @@ FetchContent_Declare(dpf
   UPDATE_COMMAND ""
   PATCH_COMMAND git apply --ignore-whitespace ${CMAKE_CURRENT_SOURCE_DIR}/patches/dpf.patch)
 FetchContent_MakeAvailable(dpf)
+if(MULTIVOICER_TESTS)
+  target_sources(release_flags PRIVATE
+    ${dpf_SOURCE_DIR}/distrho/src/DistrhoPlugin.cpp)
+  target_include_directories(release_flags PUBLIC
+    ${dpf_SOURCE_DIR}/distrho ${dpf_SOURCE_DIR}/distrho/src)
+endif()
 
 dpf_add_plugin(Multivoicer
   TARGETS vst3
   UI_TYPE opengl
-  FILES_DSP source/Multivoicer.cpp
-            source/dsp/chorus.cc
+  FILES_DSP source/dsp/chorus.cc
             source/dsp/compressor.cc
             source/dsp/de_esser.cc
             source/dsp/delay.cc
@@ -72,6 +77,16 @@ dpf_add_plugin(Multivoicer
             source/engine/vowel_finder.cc
             source/music/interval.cc
             source/music/nearest_note.cc
+            source/plugin/engine_display.cc
+            source/plugin/knob_recorder.cc
+            source/plugin/midi_input.cc
+            source/plugin/mono_input.cc
+            source/plugin/multivoicer_plugin.cc
+            source/plugin/pad_recorder.cc
+            source/plugin/parameters.cc
+            source/plugin/playhead.cc
+            source/plugin/presets.cc
+            source/plugin/settings.cc
             source/song/pad_track.cc
             source/song/pad_track_file.cc
             source/song/song_memory.cc
