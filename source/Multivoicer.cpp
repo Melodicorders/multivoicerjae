@@ -1,12 +1,14 @@
 #include <memory>
 
-#include "PadTrack.hpp"
 #include "Shared.hpp"
-#include "SongTrack.hpp"
 #include "engine/engine.h"
 #include "engine/engine_settings.h"
 #include "extra/Base64.hpp"
 #include "extra/ScopedDenormalDisable.hpp"
+#include "song/pad_track.h"
+#include "song/pad_track_file.h"
+#include "song/song_memory.h"
+#include "song/song_memory_file.h"
 START_NAMESPACE_DISTRHO
 class Multivoicer : public MvPlugin {
   std::unique_ptr<multivoicer::Engine> h;
@@ -24,6 +26,8 @@ class Multivoicer : public MvPlugin {
   float wheel = 0, eL = 0, eR = 0;
   float mono[256];
   // where we are in the song, and what of the present belongs to it
+  using PadEvent = multivoicer::PadEvent;
+  using PadTrack = multivoicer::PadTrack;
   std::unique_ptr<PadTrack> track{new PadTrack};
   std::atomic<bool> loaded{false};
   bool have = false, rolling = false, born = false, bornKey = false,
@@ -34,7 +38,7 @@ class Multivoicer : public MvPlugin {
   struct {
     bool on = false;
     double t = 0;
-    uint8_t src = 0;
+    PadEvent::Source src = PadEvent::Source::kHost;
     bool late = false; /* it waited for its chord, or a click for its vowel,
                           which came at t */
     bool mute = false; /* a click still waiting for its vowel */
@@ -204,7 +208,7 @@ class Multivoicer : public MvPlugin {
     played = std::clamp(key - base() - kMiddle, -24, 24);
     byKey = true;
     bornKey = rolling;
-    note(PadTrack::Transpose, PadTrack::Host, played);
+    note(PadEvent::Kind::kTranspose, Host, played);
   }
   void lift(int a) {
     if (sounding[a] >= 0) {
@@ -213,8 +217,9 @@ class Multivoicer : public MvPlugin {
     }
   }
   // Button, pedal and keys all lead here, and the last action wins
-  enum { Host = PadTrack::Host, Click = PadTrack::Click };
-  bool grab(bool anew, uint8_t src = Host) {
+  static constexpr PadEvent::Source Host = PadEvent::Source::kHost;
+  static constexpr PadEvent::Source Click = PadEvent::Source::kClick;
+  bool grab(bool anew, PadEvent::Source src = Host) {
     if (h->pad().is_on() &&
         (!anew || h->now() - grabN < (int64_t)(0.08f * h->sample_rate())))
       return false;
@@ -227,11 +232,11 @@ class Multivoicer : public MvPlugin {
     // same keys are down, ring that very pad again. If the chord was edited,
     // catch it anew
     if (src == Host && rolling && have && !hostIsRecording) {
-      const int i = track->find(now, PadTrack::Catch, Host, NEAR);
-      if (i >= 0 && track->e[i].shot >= 0 &&
-          h->HoldsKeysOf(track->shot[track->e[i].shot])) {
-        h->LoadPad(track->shot[track->e[i].shot], false);
-        track->e[i].pass = pass;
+      const int i = track->Find(now, PadEvent::Kind::kCatch, Host, NEAR);
+      if (i >= 0 && track->event(i).snapshot >= 0 &&
+          h->HoldsKeysOf(track->snapshot(track->event(i).snapshot))) {
+        h->LoadPad(track->snapshot(track->event(i).snapshot), false);
+        track->SetPass(i, pass);
         mirrored = true;
         return true;
       }
@@ -248,28 +253,28 @@ class Multivoicer : public MvPlugin {
       pend.mute =
           src == Click && h->pad().state() == multivoicer::PadState::kArmed;
       if ((h->pad().is_open() && !h->pad().follows_keys()) || pend.mute)
-        note(PadTrack::LetGo, src, 1);
+        note(PadEvent::Kind::kLetGo, src, 1);
     }
     mirrored = src == Host;
     return true;
   }
-  void letGo(uint8_t src = Host) {
+  void letGo(PadEvent::Source src = Host) {
     pedalOwns = false;
     if (!h->pad().is_on()) return;
     if (src == Click && hostIsRecording) takeover = true;
     commit(true, true); /* however short, it rang */
     if (rolling && !pend.on && (src == Host || hostIsRecording))
-      note(PadTrack::LetGo, src, 0);
+      note(PadEvent::Kind::kLetGo, src, 0);
     pend.on = false;
     h->SetSustain(false);
   }
   // ---- the song memory: what every setting is at each place in the song.
-  // SongTrack.hpp has the rules; here is who turned what, and where While
+  // song/song_memory.h has the rules; here is who turned what, and where While
   // nothing was recorded it stays out of the way: settings are the parameters.
   // Afterwards they are the song's, and a parameter only tells what the host
   // last said
-  typedef SongTrack<kCount> Song;
-  std::unique_ptr<Song> song{new Song};
+  using SongMemory = multivoicer::SongMemory;
+  std::unique_ptr<SongMemory> song{new SongMemory(kCount)};
   bool mine = false, rules = false;
   float is[kCount] = {}, known[kCount] = {}, sent[kCount] = {},
         wait[kCount] = {};
@@ -324,7 +329,7 @@ class Multivoicer : public MvPlugin {
     }
     if (forgetSong.exchange(false, std::memory_order_acq_rel)) {
       open = false;
-      song->clear();
+      song->Clear();
       for (int k = 0; k < kCount; k++)
         if (remembered(k)) {
           got[k] = mail[k].n.load(std::memory_order_acquire);
@@ -336,12 +341,12 @@ class Multivoicer : public MvPlugin {
       moved = true;
     }
     if (open && (!rolling || pass != passOf || tape != taping)) {
-      song->end(rolling && pass == passOf ? pos : reached);
+      song->EndPass(rolling && pass == passOf ? pos : reached);
       open = false;
       moved = true;
     }
     if (rolling && !open) {
-      if (!song->active()) {
+      if (!song->IsActive()) {
         float b[kCount];
         for (int k = 0; k < kCount; k++) {
           if (const uint32_t c = mail[k].n.load(std::memory_order_acquire);
@@ -353,10 +358,11 @@ class Multivoicer : public MvPlugin {
           known[k] = par(k);
           b[k] = n - sentAt[k] < echoes() ? sent[k] : known[k];
         }
-        song->base(b); /* what the window said last counts, though the host may
-                          not have handed it back yet */
+        // what the window said last counts, though the host may not have handed
+        // it back yet
+        song->SetBase(b);
       }
-      song->begin(pos, tape);
+      song->BeginPass(pos, tape);
       open = true;
       taping = tape;
       passOf = pass;
@@ -364,7 +370,7 @@ class Multivoicer : public MvPlugin {
       for (int k = 0; k < kCount; k++)
         if (waits[k]) {
           waits[k] = false;
-          song->turn(hostIsOffline ? where : pos, k, wait[k]);
+          song->Turn(hostIsOffline ? where : pos, k, wait[k]);
         }
     }  // an export is no performance: it must sound as the project would if it
     // were saved now
@@ -376,10 +382,10 @@ class Multivoicer : public MvPlugin {
     } else if (!hostIsOffline)
       where = pos;
     auto turn = [&](int k, float x) {
-      song->host(k, false);
+      song->LeaveToHost(k, false);
       if (rolling)
-        song->turn(pos, k, x);
-      else if (song->active()) {
+        song->Turn(pos, k, x);
+      else if (song->IsActive()) {
         waits[k] = true;
         wait[k] = x;
       }
@@ -419,27 +425,28 @@ class Multivoicer : public MvPlugin {
           if (std::fabs(x - known[k]) <= 1e-5f * (defs[k].hi - defs[k].lo))
             continue; /* the same, but for the host's rounding */
           known[k] = x;
-          moved |= song->host(k);
+          moved |= song->IsLeftToHost(k);
           if (n < quiet || echo(k, x)) continue;
           sentAt[k] = -1000000;
-          if (rolling && (!tape || song->changes() >= Song::most * 3 / 4)) {
-            if (song->active() || tape) {
-              song->host(k, true);
+          if (rolling &&
+              (!tape || song->NumChanges() >= song->capacity() * 3 / 4)) {
+            if (song->IsActive() || tape) {
+              song->LeaveToHost(k, true);
               moved = true;
             }
-          } else if (rolling || !song->host(k))
+          } else if (rolling || !song->IsLeftToHost(k))
             turn(k, x);
         }
     }
-    rules = song->active();
+    rules = song->IsActive();
     if (rules && moved) settle(pos);
     return moved && (rules || ruled);
   }
   void settle(double t) {
-    song->at(t, is);
-    due = rolling ? song->next(t) : 1e12;
+    song->ValuesAt(t, is);
+    due = rolling ? song->NextChange(t) : 1e12;
     for (int k = 0; k < kCount; k++)
-      if (song->host(k))
+      if (song->IsLeftToHost(k))
         is[k] = par(k);
       else if (waits[k])
         is[k] = wait[k];
@@ -455,54 +462,55 @@ class Multivoicer : public MvPlugin {
     if (h->now() - counted > (int64_t)(.03f * h->sample_rate()) ||
         h->now() < counted) {
       counted = h->now();
-      snap.moves.store(song->moves(), rx);
-      snap.full.store(song->changes() >= Song::most - 2, rx);
+      snap.moves.store(song->NumMoves(), rx);
+      snap.full.store(song->NumChanges() >= song->capacity() - 2, rx);
       for (int k = 0; k < kCount; k++)
-        snap.now[k].marked.store(song->changes(k) > 0, rx);
+        snap.now[k].marked.store(song->NumChanges(k) > 0, rx);
     }
   }
   void load(const char* value) {
-    std::unique_ptr<Song> c(new Song);
+    std::unique_ptr<SongMemory> c(new SongMemory(kCount));
     float d[kCount], lo[kCount], hi[kCount];
     for (int k = 0; k < kCount; k++) {
       d[k] = defs[k].def;
       lo[k] = defs[k].lo;
       hi[k] = defs[k].hi;
     }
-    c->base(d);
+    c->SetBase(d);
     if (value && value[0] && value[0] != '-') {
       const std::vector<uint8_t> b = d_getChunkFromBase64String(value);
-      if (!b.empty()) c->unpack(b.data(), b.size(), lo, hi);
+      if (!b.empty())
+        multivoicer::ReadSongMemory(b.data(), b.size(), lo, hi, *c);
     }
-    std::lock_guard<std::mutex> g(song->m);
-    c->copyTo(*song);
+    std::lock_guard<std::mutex> g(song->mutex());
+    c->CopyTo(*song);
     reload = true;
     forgetSong = false;
   }
   // turns that wait are saved as if the song had been played from where it
   // stands; the memory itself goes on waiting
   String store() const {
-    std::unique_ptr<Song> c(new Song);
+    std::unique_ptr<SongMemory> c(new SongMemory(kCount));
     {
-      std::lock_guard<std::mutex> g(song->m);
+      std::lock_guard<std::mutex> g(song->mutex());
       if (forgetSong.load()) return String("-");
-      song->copyTo(*c);
+      song->CopyTo(*c);
       if (!reload)
         for (int k = 0; k < kCount; k++) {
           const bool unseen =
               remembered(k) &&
               mail[k].n.load(std::memory_order_acquire) != got[k];
           if (unseen || waits[k]) {
-            c->host(k, false);
-            c->turn(
-                c->rec ? c->head : where, k,
+            c->LeaveToHost(k, false);
+            c->Turn(
+                c->IsRecording() ? c->head() : where, k,
                 unseen ? mail[k].x.load(std::memory_order_relaxed) : wait[k]);
           }
         }
     }  // unseen: a host may fall silent at a stop, before a block could tell
-    if (c->rec) c->end(c->head);
-    if (!c->active()) return String("-");
-    const std::vector<uint8_t> b = c->pack();
+    if (c->IsRecording()) c->EndPass(c->head());
+    if (!c->IsActive()) return String("-");
+    const std::vector<uint8_t> b = multivoicer::WriteSongMemory(*c);
     return String::asBase64(b.data(), b.size());
   }
   // ---- the pad track
@@ -512,14 +520,14 @@ class Multivoicer : public MvPlugin {
   // after all: from there on the entry only mirrors it
   void byParameter(bool down) {
     if (rolling && !hostIsRecording && have && h->now() >= handsOn) {
-      const int i = track->find(now, down ? PadTrack::Catch : PadTrack::LetGo,
-                                Click, NEAR);
+      const int i = track->Find(
+          now, down ? PadEvent::Kind::kCatch : PadEvent::Kind::kLetGo, Click,
+          NEAR);
       if (i >= 0) {
-        track->e[i].src = Host;
-        track->e[i].pass = pass;
+        track->GiveToHost(i, pass);
       }
     }
-    const uint8_t src = rolling && hostIsRecording ? Click : Host;
+    const PadEvent::Source src = rolling && hostIsRecording ? Click : Host;
     if (down)
       grab(false, src);
     else
@@ -530,22 +538,23 @@ class Multivoicer : public MvPlugin {
              // shift recordings by their latency
   struct Note {
     double t;
-    uint8_t kind, src;
+    PadEvent::Kind kind;
+    PadEvent::Source src;
     int8_t value;
   };
   Note box[32];
   int boxed = 0;  // written here first, so that a busy lock never loses one
-  void note(uint8_t kind, uint8_t src, int value) {
+  void note(PadEvent::Kind kind, PadEvent::Source src, int value) {
     if (rolling && boxed < 32) box[boxed++] = {now, kind, src, (int8_t)value};
   }
   void file() {
     for (int i = 0; i < boxed; i++) {
       const Note& b = box[i];
       if (b.src == Host) {
-        const int k = track->find(b.t, b.kind, Host, NEAR);
-        if (k >= 0) track->erase(k);
+        const int k = track->Find(b.t, b.kind, Host, NEAR);
+        if (k >= 0) track->Erase(k);
       }
-      track->insert(b.t, b.kind, b.src, b.value, pass);
+      track->Insert({b.t, pass, -1, b.kind, b.src, b.value});
     }
     boxed = 0;
   }
@@ -567,17 +576,13 @@ class Multivoicer : public MvPlugin {
     if (!h->pad().follows_keys() && !h->pad().HasVoices()) return;
     if (!have) return;
     if (pend.src == Host) {
-      const int k = track->find(pend.t, PadTrack::Catch, Host, NEAR);
-      if (k >= 0) track->erase(k);
+      const int k = track->Find(pend.t, PadEvent::Kind::kCatch, Host, NEAR);
+      if (k >= 0) track->Erase(k);
     }
-    const int s = track->room(pend.t);
-    if (s >= 0 && h->SavePad(track->shot[s])) {
-      const int i =
-          track->insert(pend.t, PadTrack::Catch, pend.src, pend.late, pass);
-      if (i >= 0)
-        track->e[i].shot = s;
-      else
-        track->shot[s].is_used = false;
+    const int s = track->FindFreeSnapshot(pend.t);
+    if (s >= 0 && h->SavePad(track->snapshot(s))) {
+      track->Insert(
+          {pend.t, pass, s, PadEvent::Kind::kCatch, pend.src, pend.late});
     }
     pend.on = false;
   }
@@ -587,24 +592,27 @@ class Multivoicer : public MvPlugin {
   // the chord, but not the catch again
   void chase() {
     wantChase = false;
-    int i = track->before(from - 0.001, true);
-    const int k = track->before(from - 0.001, false);
+    int i = track->FindPadBefore(from - 0.001);
+    const int k = track->FindTransposeBefore(from - 0.001);
     bool open = false;
-    if (i >= 0 && track->e[i].kind == PadTrack::LetGo &&
-        track->e[i].src == Host && track->e[i].value) {
+    if (i >= 0 && track->event(i).kind == PadEvent::Kind::kLetGo &&
+        track->event(i).source == Host && track->event(i).value) {
       int j = i + 1;
-      while (j < track->n && track->e[j].kind == PadTrack::Transpose) j++;
-      if (j < track->n && track->e[j].kind == PadTrack::Catch &&
-          track->e[j].src == Host && track->e[j].value) {
+      while (j < track->num_events() &&
+             track->event(j).kind == PadEvent::Kind::kTranspose)
+        j++;
+      if (j < track->num_events() &&
+          track->event(j).kind == PadEvent::Kind::kCatch &&
+          track->event(j).source == Host && track->event(j).value) {
         i = j;
         open = true;
-        track->e[i].pass = pass;
+        track->SetPass(i, pass);
       }
     }
-    if (i >= 0 && track->e[i].kind == PadTrack::Catch) {
-      h->LoadPad(track->shot[track->e[i].shot], open);
+    if (i >= 0 && track->event(i).kind == PadEvent::Kind::kCatch) {
+      h->LoadPad(track->snapshot(track->event(i).snapshot), open);
       born = true;
-      mirrored = track->e[i].src == Host;
+      mirrored = track->event(i).source == Host;
       pedalOwns = false;
       grabN = h->now();
       chased = from;
@@ -613,7 +621,7 @@ class Multivoicer : public MvPlugin {
       born = false;
     }
     if (k >= 0) {
-      played = track->e[k].value;
+      played = track->event(k).value;
       byKey = bornKey = true;
     } else if (bornKey)
       byKey = bornKey = false;
@@ -636,29 +644,29 @@ class Multivoicer : public MvPlugin {
     pend.on = takeover = wantChase = false;
   }  // a pad that belongs to the song ends with it
   double nextClick() const {
-    for (int i = 0; i < track->n; i++)
-      if (track->e[i].src == Click && track->e[i].t >= done)
-        return track->e[i].t;
+    for (int i = 0; i < track->num_events(); i++)
+      if (track->event(i).source == Click && track->event(i).time >= done)
+        return track->event(i).time;
     return 1e12;
   }
   void playClicks() {
-    for (int i = 0; i < track->n;) {
-      PadTrack::E& e = track->e[i];
-      if (e.src != Click || e.t < done || e.t > now + 1e-9) {
+    for (int i = 0; i < track->num_events();) {
+      const PadEvent& e = track->event(i);
+      if (e.source != Click || e.time < done || e.time > now + 1e-9) {
         i++;
         continue;
       }
       if (takeover) {
-        track->erase(i);
+        track->Erase(i);
         continue;
       }
-      if (e.kind == PadTrack::Catch) {
-        h->LoadPad(track->shot[e.shot], false);
+      if (e.kind == PadEvent::Kind::kCatch) {
+        h->LoadPad(track->snapshot(e.snapshot), false);
         born = true;
         mirrored = pedalOwns = false;
         grabN = h->now();
         pend.on = false;
-      } else if (e.kind == PadTrack::LetGo && h->pad().is_on()) {
+      } else if (e.kind == PadEvent::Kind::kLetGo && h->pad().is_on()) {
         h->SetSustain(false);
         pend.on = false;
       }
@@ -670,15 +678,15 @@ class Multivoicer : public MvPlugin {
   // pad stays while the vowel of another is being caught: that one may be about
   // to take its place, and a stop now would lose both
   void lapse() {
-    for (int i = 0; i < track->n;) {
-      const PadTrack::E& e = track->e[i];
-      if (e.src == Host && e.pass != pass && e.t >= from &&
-          e.t < now - NEAR - 0.1 &&
-          !(e.kind == PadTrack::Catch && pend.on &&
+    for (int i = 0; i < track->num_events();) {
+      const PadEvent& e = track->event(i);
+      if (e.source == Host && e.pass != pass && e.time >= from &&
+          e.time < now - NEAR - 0.1 &&
+          !(e.kind == PadEvent::Kind::kCatch && pend.on &&
             h->pad().state() == multivoicer::PadState::kCatching)) {
-        if (e.kind == PadTrack::LetGo && !e.value && mirrored && born)
+        if (e.kind == PadEvent::Kind::kLetGo && !e.value && mirrored && born)
           h->SetSustain(false);
-        track->erase(i);
+        track->Erase(i);
       } else
         i++;
     }
@@ -799,11 +807,11 @@ class Multivoicer : public MvPlugin {
     if (std::strcmp(key, "pads")) return String();
     std::unique_ptr<PadTrack> c(new PadTrack);
     {
-      std::lock_guard<std::mutex> g(track->m);
-      track->copyTo(*c);
+      std::lock_guard<std::mutex> g(track->mutex());
+      track->CopyTo(*c);
     }
-    if (!c->n) return String("-");
-    const std::vector<uint8_t> b = c->pack();
+    if (c->num_events() == 0) return String("-");
+    const std::vector<uint8_t> b = multivoicer::WritePadTrack(*c);
     return String::asBase64(b.data(), b.size());
   }
   void setState(const char* key, const char* value) override {
@@ -819,12 +827,12 @@ class Multivoicer : public MvPlugin {
     std::unique_ptr<PadTrack> c(new PadTrack);
     if (value && value[0] && value[0] != '-') {
       const std::vector<uint8_t> b = d_getChunkFromBase64String(value);
-      if (!b.empty()) c->unpack(b.data(), b.size());
+      if (!b.empty()) multivoicer::ReadPadTrack(b.data(), b.size(), *c);
     }
     {
-      std::lock_guard<std::mutex> g(track->m);
-      track->clear();
-      c->copyTo(*track);
+      std::lock_guard<std::mutex> g(track->mutex());
+      track->Clear();
+      c->CopyTo(*track);
     }
     loaded = true;
   }
@@ -942,7 +950,7 @@ class Multivoicer : public MvPlugin {
     }
     if (loaded.exchange(false))
       quiet = h->now() + (int64_t)(0.2f * h->sample_rate());
-    std::unique_lock<std::mutex> lk(track->m, std::try_to_lock);
+    std::unique_lock<std::mutex> lk(track->mutex(), std::try_to_lock);
     have = lk.owns_lock();
     double pos = 0;
     {
@@ -966,7 +974,7 @@ class Multivoicer : public MvPlugin {
       }
     }
     const bool d = dirty.exchange(false, std::memory_order_acquire);
-    std::unique_lock<std::mutex> ls(song->m, std::try_to_lock);
+    std::unique_lock<std::mutex> ls(song->mutex(), std::try_to_lock);
     mine = ls.owns_lock();
     const bool m = remember(
         rolling ? pos
@@ -995,7 +1003,7 @@ class Multivoicer : public MvPlugin {
       apply(); /* the click before the parameter it also moves, so that it is
                   filed as a click */
     if (wantClear && have) {
-      track->clear();
+      track->Clear();
       wantClear = false;
     }
     uint32_t i = 0, k = 0;
@@ -1082,7 +1090,7 @@ class Multivoicer : public MvPlugin {
           (double)
               h->sample_rate(); /* a frame over the rate, as pos will be: the
                                      same place is the same number */
-      if (mine && open) song->run(z);
+      if (mine && open) song->MoveTo(z);
       if (rolling && (mine || pass == passOf)) reached = z;
     }
     tell();
@@ -1090,7 +1098,7 @@ class Multivoicer : public MvPlugin {
       file();
       commit();
       if (rolling) lapse();
-      snap.saved.store(track->catches(), std::memory_order_relaxed);
+      snap.saved.store(track->NumCatches(), std::memory_order_relaxed);
     }
     snap.recording.store(rolling && hostIsRecording, std::memory_order_relaxed);
     hostTailSamples = fades + h->FindTailSamples();

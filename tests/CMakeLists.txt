@@ -40,7 +40,11 @@ add_library(release_flags STATIC
   ${source}/engine/voice_group.cc
   ${source}/engine/vowel_finder.cc
   ${source}/music/interval.cc
-  ${source}/music/nearest_note.cc)
+  ${source}/music/nearest_note.cc
+  ${source}/song/pad_track.cc
+  ${source}/song/pad_track_file.cc
+  ${source}/song/song_memory.cc
+  ${source}/song/song_memory_file.cc)
 target_include_directories(release_flags PUBLIC ${source} ${CMAKE_SOURCE_DIR})
 target_compile_definitions(release_flags PUBLIC _USE_MATH_DEFINES)
 target_compile_options(release_flags PRIVATE
@@ -81,6 +85,10 @@ add_executable(unit_tests
   ${source}/music/nearest_note_test.cc
   ${source}/music/pan_shape_test.cc
   ${source}/music/scale_test.cc
+  ${source}/song/pad_track_file_test.cc
+  ${source}/song/pad_track_test.cc
+  ${source}/song/song_memory_file_test.cc
+  ${source}/song/song_memory_test.cc
   robustness_test.cc
   support/signal.cc
   support/signal_test.cc)
