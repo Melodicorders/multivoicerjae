@@ -18,6 +18,12 @@ inline int GenericSteps(int semitones) {
   return semitones < 0 ? -steps : steps;
 }
 
+// Returns the note at an interval from `note` within a scale. In a scale of
+// seven notes the interval is a generic one: 3 and 4 semitones are both "a
+// third". In any other it is the note of the scale nearest to the exact one, of
+// two the one nearer to `note`.
+int NoteAtInterval(int note, int semitones, int scale_mask);
+
 }  // namespace multivoicer
 
 #endif  // MULTIVOICER_MUSIC_INTERVAL_H_
