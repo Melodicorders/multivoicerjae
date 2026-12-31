@@ -12,7 +12,7 @@ FetchContent_MakeAvailable(googletest)
 set(source ${CMAKE_SOURCE_DIR}/source)
 
 # the plugin's code, with the plugin's fast maths
-add_library(dsp_release_flags STATIC
+add_library(release_flags STATIC
   ${source}/dsp/chorus.cc
   ${source}/dsp/compressor.cc
   ${source}/dsp/de_esser.cc
@@ -20,10 +20,13 @@ add_library(dsp_release_flags STATIC
   ${source}/dsp/drive.cc
   ${source}/dsp/effects_strip.cc
   ${source}/dsp/gate.cc
-  ${source}/dsp/reverb.cc)
-target_include_directories(dsp_release_flags PUBLIC ${source} ${CMAKE_SOURCE_DIR})
-target_compile_definitions(dsp_release_flags PUBLIC _USE_MATH_DEFINES)
-target_compile_options(dsp_release_flags PRIVATE
+  ${source}/dsp/reverb.cc
+  ${source}/engine/audio_history.cc
+  ${source}/engine/period_tracker.cc
+  ${source}/engine/pitch_detector.cc)
+target_include_directories(release_flags PUBLIC ${source} ${CMAKE_SOURCE_DIR})
+target_compile_definitions(release_flags PUBLIC _USE_MATH_DEFINES)
+target_compile_options(release_flags PRIVATE
   $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:fast,-ffast-math>)
 
 add_executable(unit_tests
@@ -37,6 +40,10 @@ add_executable(unit_tests
   ${source}/dsp/filter_test.cc
   ${source}/dsp/gate_test.cc
   ${source}/dsp/reverb_test.cc
+  ${source}/engine/audio_history_test.cc
+  ${source}/engine/period_tracker_test.cc
+  ${source}/engine/pitch_detector_test.cc
+  ${source}/engine/random_test.cc
   ${source}/music/interval_test.cc
   ${source}/music/just_intonation_test.cc
   ${source}/music/pan_shape_test.cc
@@ -44,5 +51,5 @@ add_executable(unit_tests
   robustness_test.cc
   support/signal.cc
   support/signal_test.cc)
-target_link_libraries(unit_tests PRIVATE dsp_release_flags GTest::gtest_main)
+target_link_libraries(unit_tests PRIVATE release_flags GTest::gtest_main)
 gtest_discover_tests(unit_tests)

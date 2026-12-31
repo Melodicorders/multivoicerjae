@@ -1086,18 +1086,21 @@ class Multivoicer : public MvPlugin {
       if (pad && x.on && x.down && x.uni == 0) c++;
     }
     snap.sung.store(
-        h->voiced ? 69 + 12 * std::log2(h->fs / h->T / 440.f) - h->ref : 0, rx);
+        h->pitch.voiced()
+            ? 69 + 12 * std::log2(h->fs / h->pitch.period() / 440.f) - h->ref
+            : 0,
+        rx);
     for (int i = 0; i < 3 * kIvN; i++) {
       const auto& x = h->iv[i];
       auto& s = snap.v[96 + i];
       s.pitch.store(h->ivAt[i % kIvN] - h->ref, rx);
       s.pan.store(x.panC > 9 ? 0 : x.panC, rx);
-      s.level.store(h->voiced ? x.env * x.vel : 0, rx);
+      s.level.store(h->pitch.voiced() ? x.env * x.vel : 0, rx);
       s.state.store(x.on && h->sung ? 4 : 0, rx);
     }
     snap.wheel.store(wheel, rx);
-    snap.fixed.store(h->voiced && h->p.tuneLead ? 100 * (h->corr + h->wob) : 0,
-                     rx);
+    snap.fixed.store(
+        h->pitch.voiced() && h->p.tuneLead ? 100 * (h->corr + h->wob) : 0, rx);
     snap.note.store(h->note, rx);
     snap.press.store(h->inC.compressor_reduction_db(), rx);
     snap.ess.store(-20 * std::log10(std::max(h->inC.de_esser_gain(), 1e-3f)),

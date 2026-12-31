@@ -1,7 +1,7 @@
 // Copyright 2026 Jae
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// What every effect must survive, whatever it computes.
+// What every class that handles sound must survive, whatever it computes.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -13,6 +13,9 @@
 #include "dsp/delay.h"
 #include "dsp/effects_strip.h"
 #include "dsp/reverb.h"
+#include "engine/audio_history.h"
+#include "engine/period_tracker.h"
+#include "engine/pitch_detector.h"
 #include "tests/support/signal.h"
 
 namespace multivoicer {
@@ -20,6 +23,7 @@ namespace {
 
 using testing_support::IsFinite;
 using testing_support::Noise;
+using testing_support::Voice;
 
 float Between(std::mt19937& random, float low, float high) {
   return low + (high - low) * static_cast<float>(random() / 4294967295.);
@@ -109,6 +113,89 @@ TEST(RobustnessTest, RandomUseStaysFiniteAndBounded) {
     EXPECT_LT(*std::max_element(output.begin(), output.end()), 1e4f);
     EXPECT_GT(*std::min_element(output.begin(), output.end()), -1e4f);
   }
+}
+
+TEST(RobustnessTest, ListeningToAnythingStaysFiniteAndInRange) {
+  for (unsigned seed = 0; seed < 30; seed++) {
+    SCOPED_TRACE(testing::Message() << "seed " << seed);
+    std::mt19937 random(seed);
+    const float rates[] = {8000, 44100, 48000, 96000, 192000, 384000};
+    const float rate = rates[seed % 6];
+    auto history = std::make_unique<AudioHistory>();
+    PitchDetector pitch;
+    auto periods = std::make_unique<PeriodTracker>();
+    history->Prepare(rate);
+    pitch.Prepare(rate, history->coarse_step());
+    periods->Prepare(rate);
+
+    for (int block = 0; block < 60; block++) {
+      if (random() % 32 == 0) {
+        history->Clear();
+        pitch.Clear();
+        periods->Clear(history->end());
+      }
+      // A tone two times out of three, or there would hardly be a pitch.
+      const int kind = random() % 12;
+      const float step = Between(random, 60, 1000) / rate;
+      const int samples = 1 + random() % static_cast<int>(rate / 20);
+      for (int i = 0; i < samples; i++) {
+        const float phase = i * step - std::floor(i * step);
+        history->Write(kind < 4 ? RandomSample(random, kind) : phase - 0.5f);
+        pitch.Update(*history);
+        periods->Update(*history, pitch);
+
+        const PeriodTracker::Period& newest =
+            periods->period(periods->count() - 1);
+        ASSERT_TRUE(IsFinite({pitch.level(), pitch.vibrato_octaves(),
+                              newest.rms, newest.similarity}));
+        ASSERT_GT(pitch.period(), rate / 900 - 2 * history->coarse_step());
+        ASSERT_LT(pitch.period(), rate / 75 + 2 * history->coarse_step());
+        ASSERT_LE(newest.sample, history->end());
+        ASSERT_GT(newest.sample, history->end() - rate / 10);
+      }
+    }
+  }
+}
+
+TEST(RobustnessTest, PreparingAgainForgetsWhatWasHeard) {
+  std::vector<double> heard[2];
+  for (const bool is_used : {false, true}) {
+    auto history = std::make_unique<AudioHistory>();
+    PitchDetector pitch;
+    auto periods = std::make_unique<PeriodTracker>();
+    const auto prepare = [&](float sample_rate) {
+      history->Prepare(sample_rate);
+      pitch.Prepare(sample_rate, history->coarse_step());
+      periods->Prepare(sample_rate);
+    };
+    const auto hear = [&](float sample) {
+      history->Write(sample);
+      pitch.Update(*history);
+      periods->Update(*history, pitch);
+    };
+    if (is_used) {
+      // Louder than what follows, with an end, and in the middle of a sound.
+      prepare(96000);
+      const std::vector<float> voice = Voice(330, 96000, 48000);
+      for (float sample : voice) hear(4 * sample);
+      for (int i = 0; i < 9600; i++) hear(0);
+      for (float sample : voice) hear(4 * sample);
+    }
+
+    prepare(48000);
+    for (float sample : Voice(220, 48000, 24000)) {
+      hear(sample);
+      const PeriodTracker::Period& newest =
+          periods->period(periods->count() - 1);
+      heard[is_used].insert(
+          heard[is_used].end(),
+          {history->CoarseAt(history->end() / history->coarse_step() - 1),
+           pitch.period(), pitch.level(), pitch.vibrato_octaves(), newest.place,
+           newest.similarity, static_cast<double>(periods->is_held()),
+           static_cast<double>(periods->last_held())});
+    }
+  }
+  EXPECT_EQ(heard[0], heard[1]);
 }
 
 TEST(RobustnessTest, PreparingAgainGivesANewEffect) {

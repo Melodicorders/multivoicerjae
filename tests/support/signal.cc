@@ -21,6 +21,19 @@ std::vector<float> Sine(float hz, float amplitude, float sample_rate,
   return signal;
 }
 
+std::vector<float> Voice(float hz, float sample_rate, int samples) {
+  std::vector<float> signal(samples);
+  for (int i = 0; i < samples; i++) {
+    const double cycles = hz * i / static_cast<double>(sample_rate);
+    double sum = 0;
+    for (int k = 1; k <= 8; k++) {
+      sum += std::sin(2 * M_PI * k * cycles + 0.7 * k * k) / k;
+    }
+    signal[i] = static_cast<float>(0.15 * sum);
+  }
+  return signal;
+}
+
 std::vector<float> Noise(unsigned seed, float amplitude, int samples) {
   std::mt19937 random(seed);
   std::vector<float> signal(samples);

@@ -21,9 +21,9 @@ cmake --build build --config Release --target unit_tests --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-`gate_test.cc` beside `gate.h` tests that class; what concerns every effect is in
-`tests/robustness_test.cc`. New or changed code in `source/dsp/` and
-`source/music/` comes with a test:
+`gate_test.cc` beside `gate.h` tests that class; what concerns all of them is in
+`tests/robustness_test.cc`. New or changed code in the folders of `source/` comes
+with a test:
 
 - Each behaviour is tested in one place. `EffectsStrip` has tests for what it adds
   to its stages, not for the stages again.
@@ -46,7 +46,8 @@ For early testing, please report which OS and DAW you tested on and if there are
 The code follows the
 [Google C++ Style Guide](https://google.github.io/styleguide/cppguide.html).
 It is being moved there module by module for 0.0.2: `source/dsp/` and
-`source/music/` are done, the rest of `source/` is only formatted so far.
+`source/music/` are done, `source/engine/` is being taken out of `harm.h`, and the
+rest of `source/` is only formatted so far.
 
 Exceptions to the guide:
 
@@ -97,8 +98,9 @@ python3 tests/compare/compare.py --speed    # within 5% of the reference
 python3 tests/compare/compare.py --coverage # which lines the scenes run
 ```
 
-It needs clang and has been run on macOS only. A change that is meant to alter
-the sound will fail the comparison; say so in the pull request.
+The first of these also runs on every pull request. It needs clang and has been
+run on macOS only. A change that is meant to alter the sound will fail the
+comparison; say so in the pull request.
 
 ## Licensing
 
