@@ -416,5 +416,35 @@ TEST_F(VoiceGroupTest, ANoteOfThePadStartsAtItsPlaceInTheVowel) {
   }
 }
 
+TEST_F(VoiceGroupTest, ANoteThePadTakesUpMovesToItsPlaceInANewVowel) {
+  constexpr int kOldVowel = 3, kNewVowel = 4;
+  group_->Press(60, 1, {2, kOldVowel, 101}, kSlides, now_);
+  Wait(500 * kMs);
+  group_->Lift(60, kSlides, now_);
+  Wait(100 * kMs);
+  group_->Press(64, 1, {2, kNewVowel, 11}, kSlides, now_);
+  ASSERT_EQ(Held().size(), 2u);
+  for (const Voice& voice : Held()) {
+    EXPECT_EQ(voice.start_pitch, 60);
+    EXPECT_EQ(voice.vowel, kNewVowel);
+    EXPECT_FLOAT_EQ(voice.vowel_position, voice.vowel_home * 10);
+    EXPECT_EQ(voice.period, static_cast<int>(voice.vowel_position));
+  }
+}
+
+TEST_F(VoiceGroupTest, ANoteThePadTakesUpGoesOnInItsVowel) {
+  group_->Press(60, 1, {1, 3, 101}, kSlides, now_);
+  Wait(500 * kMs);
+  group_->Lift(60, kSlides, now_);
+  Wait(100 * kMs);
+  group_->begin()->vowel_position = 20.5f;
+  group_->begin()->period = 20;
+  group_->Press(64, 1, {1, 3, 101}, kSlides, now_);
+  ASSERT_EQ(Held().size(), 1u);
+  EXPECT_EQ(Held()[0].start_pitch, 60);
+  EXPECT_EQ(Held()[0].vowel_position, 20.5f);
+  EXPECT_EQ(Held()[0].period, 20);
+}
+
 }  // namespace
 }  // namespace multivoicer

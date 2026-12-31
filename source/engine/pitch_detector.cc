@@ -30,6 +30,12 @@ constexpr float kPeakShare = 0.8f;
 constexpr float kOctaveCost = 0.03f;
 constexpr float kLeapCost = 0.12f;
 
+// A fraction of the lag found, down to a sixth, is the period instead if it is
+// this share as alike. At 0.85, voices with weak odd harmonics leap up an
+// octave.
+constexpr int kSmallestFraction = 6;
+constexpr float kFractionShare = 0.9f;
+
 // Up to this step in octaves, a new period is averaged with the one before.
 constexpr float kLargestSmoothStep = 0.12f;
 
@@ -91,7 +97,7 @@ void PitchDetector::Detect(const AudioHistory& history) {
     voiced_ = false;
     return;
   }
-  const float found = Refine(history, coarse_lag);
+  const float found = FindPeriod(history, coarse_lag);
   const bool was_voiced = voiced_;
   voiced_ = true;
   const bool is_near =
@@ -161,7 +167,22 @@ int PitchDetector::ChooseLag(const float* similarity, float best) const {
   return chosen;
 }
 
-float PitchDetector::Refine(const AudioHistory& history, int coarse_lag) const {
+float PitchDetector::FindPeriod(const AudioHistory& history,
+                                int coarse_lag) const {
+  const Peak whole = Refine(history, coarse_lag);
+  for (int divisor = kSmallestFraction; divisor > 1; divisor--) {
+    const float expected = whole.lag / divisor;
+    if (expected < shortest_period_) continue;
+
+    const Peak peak =
+        Refine(history, static_cast<int>(std::lround(expected / coarse_step_)));
+    if (peak.similarity >= kFractionShare * whole.similarity) return peak.lag;
+  }
+  return whole.lag;
+}
+
+PitchDetector::Peak PitchDetector::Refine(const AudioHistory& history,
+                                          int coarse_lag) const {
   float similarity[2 * AudioHistory::kLargestCoarseStep + 3];
   const int count = 2 * coarse_step_ + 3;
   const int first_lag = coarse_lag * coarse_step_ - coarse_step_ - 1;
@@ -181,7 +202,7 @@ float PitchDetector::Refine(const AudioHistory& history, int coarse_lag) const {
       std::fabs(curvature) > 1e-9f
           ? std::clamp(0.5f * (before - after) / curvature, -1.f, 1.f)
           : 0;
-  return first_lag + best + offset;
+  return {first_lag + best + offset, similarity[best]};
 }
 
 }  // namespace multivoicer

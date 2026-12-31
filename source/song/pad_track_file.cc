@@ -90,7 +90,8 @@ void PutSound(LayerSound sound, bool is_version_3,
   Put(static_cast<int32_t>(sound.pan.mode), bytes);
   const EffectsSettings& effects = sound.effects;
   const EffectsSettings& auto_effects = sound.auto_effects;
-  Put<int32_t>(effects.enabled | auto_effects.enabled << 1 |
+  Put<int32_t>(static_cast<int>(effects.enabled) |
+                   static_cast<int>(auto_effects.enabled) << 1 |
                    static_cast<int>(effects.drive_model) << 2 |
                    static_cast<int>(auto_effects.drive_model) << 4 |
                    is_version_3 << 6,

@@ -77,14 +77,31 @@ TEST_P(PitchAccuracyTest, HearsThePitch) {
   }
 }
 
-// Known bug: steady notes above about 460 Hz whose period lies half way between
-// two coarse lags are heard an octave too low.
-TEST_P(PitchAccuracyTest, DISABLED_HearsHighNotesInTheirOctave) {
+// A period half way between two coarse lags looks less alike there than two or
+// three periods that are not, most of all with strong high harmonics.
+TEST_P(PitchAccuracyTest, HearsNotesBetweenCoarseLagsInTheirOctave) {
   const float rate = GetParam();
-  for (float hz : {511.f, 885.f}) {
+  for (float hz : {469.f, 511.f, 558.f, 682.f, 723.f, 812.f, 885.f}) {
     Listener listener(rate);
-    listener.Hear(Voice(hz, rate, static_cast<int>(0.5f * rate)));
+    listener.Hear(Voice(hz, rate, static_cast<int>(0.3f * rate)));
     EXPECT_NEAR(listener.CentsFrom(hz), 0, 0.5) << hz;
+  }
+}
+
+TEST_P(PitchAccuracyTest, HearsBrightNotesInTheirOctave) {
+  const float rate = GetParam();
+  for (int key = 45; key <= 80; key++) {
+    const float hz = 440 * std::exp2((key - 69) / 12.f);
+    // All harmonics are as strong as the first.
+    std::vector<float> bright(static_cast<int>(0.3f * rate));
+    for (int harmonic = 1; harmonic <= 8; harmonic++) {
+      const std::vector<float> sine =
+          Sine(harmonic * hz, 0.04f, rate, static_cast<int>(bright.size()));
+      for (size_t i = 0; i < bright.size(); i++) bright[i] += sine[i];
+    }
+    Listener listener(rate);
+    listener.Hear(bright);
+    EXPECT_NEAR(listener.CentsFrom(hz), 0, 5) << hz;
   }
 }
 
@@ -99,6 +116,25 @@ TEST(PitchDetectorTest, IgnoresWhatIsTooQuiet) {
   // The limit is an RMS of 0.0022, for a sine an amplitude of 0.0031.
   EXPECT_EQ(Listener(kRate).Hear(Sine(220, 0.0028f, kRate, 48000)), 0);
   EXPECT_GT(Listener(kRate).Hear(Sine(220, 0.0034f, kRate, 48000)), 0);
+}
+
+TEST(PitchDetectorTest, HearsAMultipleOfAPeriodThatIsTooShort) {
+  Listener listener(kRate);
+  listener.Hear(Sine(1300, 0.3f, kRate, 24000));
+  EXPECT_NEAR(listener.CentsFrom(650), 0, 0.5);
+}
+
+TEST(PitchDetectorTest, StaysInTheOctaveOfAVoiceWithStrongEvenHarmonics) {
+  // Half a period later the first harmonic is upside down, so half periods are
+  // (0.3^2 - 0.08^2) / (0.3^2 + 0.08^2) = 0.87 alike.
+  for (float hz : {110.f, 220.f, 400.f}) {
+    std::vector<float> voice = Sine(2 * hz, 0.3f, kRate, 24000);
+    const std::vector<float> first = Sine(hz, 0.08f, kRate, 24000);
+    for (size_t i = 0; i < voice.size(); i++) voice[i] += first[i];
+    Listener listener(kRate);
+    listener.Hear(voice);
+    EXPECT_NEAR(listener.CentsFrom(hz), 0, 0.5) << hz;
+  }
 }
 
 TEST(PitchDetectorTest, HoldsOnToAVoiceItWouldNotStartWith) {
