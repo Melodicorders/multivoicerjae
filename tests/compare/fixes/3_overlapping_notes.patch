@@ -1,0 +1,11 @@
+--- a/source/Multivoicer.cpp
++++ b/source/Multivoicer.cpp
+@@ -9 +9 @@
+-  std::unique_ptr<Harm> h; std::atomic<float> v[kCount]; std::atomic<bool> dirty{true}; bool pedal=false,pedalOwns=false,button=false,again=false,fresh=false; int64_t expect=-1,lastAt=-1; int lastKey=-1,played=0,knob=0; bool byKey=false,choosing=false,learning=false; int taught=-1,pressed=0; int8_t sounding[128]; /* raw key -> note it started, so a key always ends what it began */ float wheel=0,eL=0,eR=0; float mono[256];
++  std::unique_ptr<Harm> h; std::atomic<float> v[kCount]; std::atomic<bool> dirty{true}; bool pedal=false,pedalOwns=false,button=false,again=false,fresh=false; int64_t expect=-1,lastAt=-1; int lastKey=-1,played=0,knob=0; bool byKey=false,choosing=false,learning=false; int taught=-1,pressed=0; int8_t sounding[128]; int presses[128]={}; /* raw key -> note it started, so a key always ends what it began */ float wheel=0,eL=0,eR=0; float mono[256];
+@@ -38 +38 @@
+-  void lift(int a){ if(sounding[a]>=0){ h->noteOff(sounding[a]); sounding[a]=-1; } }
++  void lift(int a){ if(sounding[a]>=0){ h->noteOff(sounding[a]); if(--presses[a]<=0)sounding[a]=-1; } }
+@@ -130 +130 @@
+-    else if(on){ if(choosing){choose(a);return;} const int t=a+offset(); if(t<0||t>127)return; if(sounding[a]>=0&&sounding[a]!=t)lift(a); sounding[a]=(int8_t)t; lastKey=a; lastAt=h->n; const bool waits=h->padOpen&&h->padOpenAt<0; h->noteOn(t,b/127.f); if(waits&&h->padOpenAt>=0){pend.t=now;pend.late=true;} } else if(off)lift(a);
++    else if(on){ if(choosing){choose(a);return;} const int t=a+offset(); if(t<0||t>127)return; if(sounding[a]!=t)while(sounding[a]>=0)lift(a); presses[a]=sounding[a]>=0?presses[a]+1:1; sounding[a]=(int8_t)t; lastKey=a; lastAt=h->n; const bool waits=h->padOpen&&h->padOpenAt<0; h->noteOn(t,b/127.f); if(waits&&h->padOpenAt>=0){pend.t=now;pend.late=true;} } else if(off)lift(a);

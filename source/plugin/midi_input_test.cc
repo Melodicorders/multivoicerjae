@@ -239,14 +239,41 @@ TEST_F(MidiInputTest, AKeyPressedAgainAfterATransposeChangesItsNote) {
   EXPECT_EQ(Held(), Notes());
 }
 
-// Known bug: if two notes of the same key overlap, as they can in a clip, the
-// second end is ignored and the note stays.
-TEST_F(MidiInputTest, DISABLED_OverlappingNotesOfAKeyEnd) {
+TEST_F(MidiInputTest, OverlappingNotesOfAKeyEndWithTheLast) {
   Press(60);
   Press(60);
   Lift(60);
+  EXPECT_EQ(Held(), Notes{60});
   Lift(60);
   EXPECT_EQ(Held(), Notes());
+
+  Press(60);
+  Lift(60);
+  EXPECT_EQ(Held(), Notes());
+}
+
+TEST_F(MidiInputTest, ATransposeEndsAllOverlappingNotesOfAKey) {
+  Press(60);
+  Press(60);
+  Transpose(65);
+  Press(60);
+  EXPECT_EQ(Held(), Notes{65});
+  Lift(60);
+  EXPECT_EQ(Held(), Notes());
+}
+
+TEST_F(MidiInputTest, AKeyIsLiftedNoMoreOftenThanItWasPressed) {
+  Press(60);
+  Transpose(65);
+  Press(55);  // the same note from another key
+  Lift(60);
+  Lift(60);
+  EXPECT_EQ(Held(), Notes{60});
+  Press(60);
+  EXPECT_EQ(Held(), (Notes{60, 65}));
+  Transpose(62);
+  Press(60);
+  EXPECT_EQ(Held(), (Notes{60, 62}));
 }
 
 TEST_F(MidiInputTest, NotesBeyondTheLastAreNotPlayed) {

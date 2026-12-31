@@ -148,19 +148,25 @@ void MidiInput::PressCommandKey(int key) {
 void MidiInput::PlayNote(int key, float velocity) {
   const int note = key + transpose();
   if (note < 0 || note >= kNumKeys) return;
-  if (notes_[key] != note) EndNote(key);
-  notes_[key] = note;
+  StartedNote& started = notes_[key];
+  if (started.note != note) {
+    while (started.num_presses > 0) EndNote(key);
+  }
+  started.note = note;
+  started.num_presses++;
   last_key_ = key;
   last_key_at_ = engine_->now();
   pads_.NoteOn(note, velocity);
 }
 
 void MidiInput::EndNote(int key) {
-  engine_->NoteOff(notes_[key]);  // ignores -1
-  notes_[key] = -1;
+  StartedNote& started = notes_[key];
+  if (started.num_presses == 0) return;
+  engine_->NoteOff(started.note);
+  started.num_presses--;
 }
 
-void MidiInput::ForgetNotes() { std::fill_n(notes_, kNumKeys, -1); }
+void MidiInput::ForgetNotes() { std::fill_n(notes_, kNumKeys, StartedNote()); }
 
 void MidiInput::ChooseTranspose(int key) {
   pads_.PlayTranspose(std::clamp(key - FirstCommandKey() - kMiddleC,

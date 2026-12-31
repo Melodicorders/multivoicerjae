@@ -59,6 +59,12 @@ class MidiInput {
  private:
   static constexpr int kNumKeys = 128;
 
+  struct StartedNote {
+    int note = -1;  // only while num_presses is not 0
+    // Notes of one key may overlap in a clip. Each has an end of its own.
+    int num_presses = 0;
+  };
+
   int FirstCommandKey() const;
   bool IsCommandKey(int key) const;
 
@@ -67,6 +73,7 @@ class MidiInput {
   void LearnKey(int key);
   void PressCommandKey(int key);
   void PlayNote(int key, float velocity);
+  // Ends what one press of the key started, if anything.
   void EndNote(int key);
   void ForgetNotes();
   // Transposes by the distance of a key from middle C.
@@ -79,9 +86,9 @@ class MidiInput {
   PadRecorder& pads_;
   Engine* engine_ = nullptr;
 
-  // For each key the note it started, or -1. The key always ends that note,
-  // whatever the transpose is by then.
-  int notes_[kNumKeys];
+  // For each key the note it started. The key always ends that note, whatever
+  // the transpose is by then.
+  StartedNote notes_[kNumKeys];
   int last_key_ = -1;         // that started a note
   int64_t last_key_at_ = -1;  // in samples
   int num_presses_ = 0;
