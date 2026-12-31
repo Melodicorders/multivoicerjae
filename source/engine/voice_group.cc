@@ -113,6 +113,13 @@ void FlipSides(double sum, SidedNote* notes, int count) {
   }
 }
 
+// Lets the voice sing the caught vowel from its own place in it.
+void PlaceInVowel(const NoteStart& start, Voice& voice) {
+  voice.vowel = start.vowel;
+  voice.vowel_position = voice.vowel_home * (start.num_periods - 1);
+  voice.period = static_cast<int>(voice.vowel_position);
+}
+
 }  // namespace
 
 VoiceGroup::VoiceGroup(bool is_pad, VoiceGroupSource* source)
@@ -169,11 +176,7 @@ int VoiceGroup::StartNote(int key, float from, float level,
     voice.group = note;
     voice.level = level;
     voice.split_at = kLongAgo;
-    if (start.vowel >= 0) {
-      voice.vowel = start.vowel;
-      voice.vowel_position = voice.vowel_home * (start.num_periods - 1);
-      voice.period = static_cast<int>(voice.vowel_position);
-    }
+    if (start.vowel >= 0) PlaceInVowel(start, voice);
   }
   if (start.copies == 3 && pan_.mode == PanMode::kChoir) Scatter(note);
   return note;
@@ -365,7 +368,9 @@ int VoiceGroup::ReviveNote(int key, const NoteStart& start, int64_t now) {
     voice.released_at = 0;
     voice.release_speed = 1;
     voice.split_at = kLongAgo;
-    if (start.vowel >= 0) voice.vowel = start.vowel;
+    if (start.vowel >= 0 && start.vowel != voice.vowel) {
+      PlaceInVowel(start, voice);
+    }
   }
   return nearest;
 }
