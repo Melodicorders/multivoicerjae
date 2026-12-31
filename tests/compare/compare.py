@@ -4,8 +4,10 @@
 
 """Proves that the current code behaves exactly like the reference version.
 
-Both are built with strict floating point and given the same scenes; every
-sample, saved byte, parameter and window value must match.
+Bugs fixed since are fixed in the reference too, by the patches in fixes/, so
+that nothing else can change along with them. Both are built with strict
+floating point and given the same scenes; every sample, saved byte, parameter
+and window value must match.
 
     python3 tests/compare/compare.py [--scene NAME] [--current-flags "..."]
     python3 tests/compare/compare.py --sanitize | --speed | --coverage
@@ -47,11 +49,13 @@ def run(command, **kwargs):
 
 def reference_source():
     target = WORK / "reference"
-    if not (target / "source").exists():
-        target.mkdir(parents=True, exist_ok=True)
-        archive = subprocess.run(["git", "-C", ROOT, "archive", REFERENCE, "source"],
-                                 capture_output=True, check=True).stdout
-        subprocess.run(["tar", "-x", "-C", target], input=archive, check=True)
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True)
+    archive = subprocess.run(["git", "-C", ROOT, "archive", REFERENCE, "source"],
+                             capture_output=True, check=True).stdout
+    subprocess.run(["tar", "-x", "-C", target], input=archive, check=True)
+    for patch in sorted((TESTS / "fixes").glob("*.patch")):
+        run(["patch", "-p1", "-d", target, "-i", patch])
     return target / "source"
 
 

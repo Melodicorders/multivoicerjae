@@ -16,7 +16,9 @@ namespace multivoicer {
 // normalised square difference of McLeod and Wyvill, "A Smarter Way to Find
 // Pitch" (2005): 2 sum(x y) / sum(x^2 + y^2), which is 1 for two equal
 // stretches. All lags are compared in the coarse copy first, and those around
-// the best one again at the full rate, with a parabola between them.
+// the best one again at the full rate, with a parabola between them. So are its
+// whole fractions, since a period between two coarse lags can be missed there
+// and a multiple of it found.
 class PitchDetector {
  public:
   // Sets the sample rate in Hz and the step of the history's coarse copy, and
@@ -55,8 +57,16 @@ class PitchDetector {
   // Returns the coarse lag that is the period, or 0 if there is no peak.
   int ChooseLag(const float* similarity, float best) const;
 
-  // Returns the period in samples, found near a coarse lag.
-  float Refine(const AudioHistory& history, int coarse_lag) const;
+  struct Peak {
+    float lag;  // in samples
+    float similarity;
+  };
+
+  // Returns the period in samples: the coarse lag or a whole fraction of it.
+  float FindPeriod(const AudioHistory& history, int coarse_lag) const;
+
+  // Returns the highest peak near a coarse lag.
+  Peak Refine(const AudioHistory& history, int coarse_lag) const;
 
   float sample_rate_ = 0;
   int coarse_step_ = 1;
