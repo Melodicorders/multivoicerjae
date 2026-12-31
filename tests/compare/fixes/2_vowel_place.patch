@@ -1,0 +1,5 @@
+--- a/source/harm.h
++++ b/source/harm.h
+@@ -161 +161 @@
+-        if(bg>=0){ int c=0; for(auto&x:Y.v)if(!x.down&&x.rel>0&&x.relMul<2&&x.grp==bg)c++; if(c!=U)bg=-1; else for(auto&x:Y.v)if(!x.down&&x.rel>0&&x.relMul<2&&x.grp==bg){ if(!x.on){x.env=0;for(auto&g:x.g)g.on=false;x.next=n+4;} x.on=x.down=true;x.rel=0;x.relMul=1;x.child=-1000000; if(&Y==&pad_)x.slot=curSlot>=0?curSlot:x.slot; } } }
++        if(bg>=0){ int c=0; for(auto&x:Y.v)if(!x.down&&x.rel>0&&x.relMul<2&&x.grp==bg)c++; if(c!=U)bg=-1; else for(auto&x:Y.v)if(!x.down&&x.rel>0&&x.relMul<2&&x.grp==bg){ if(!x.on){x.env=0;for(auto&g:x.g)g.on=false;x.next=n+4;} x.on=x.down=true;x.rel=0;x.relMul=1;x.child=-1000000; if(&Y==&pad_&&curSlot>=0&&x.slot!=curSlot){ x.slot=curSlot; x.wpos=x.spot*(sl[curSlot].n-1); x.walk=(int)x.wpos; } } } }
